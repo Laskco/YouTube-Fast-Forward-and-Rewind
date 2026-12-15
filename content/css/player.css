@@ -3,11 +3,15 @@
 }
 
 /* Match YouTube's native controls while they are visually hidden. */
+#movie_player.ytp-autohide .extraFfBtnFfrw,
+#movie_player.ytp-autohide .extraRwBtnFfrw,
 #movie_player.ytp-autohide .ffBtnFfrw,
 #movie_player.ytp-autohide .rwBtnFfrw {
     pointer-events: none;
 }
 
+.extraFfBtnFfrw:focus-visible,
+.extraRwBtnFfrw:focus-visible,
 .ffBtnFfrw:focus-visible,
 .rwBtnFfrw:focus-visible {
     outline: 2px solid #fff;

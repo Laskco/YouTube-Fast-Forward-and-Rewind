@@ -245,6 +245,54 @@
                         </div>
                    </div>
                  </div>
+                 <div class="popup-toggle-row sub-toggle">
+                        <label for="extraButtonsToggle" class="toggle-label" id="extraButtonsStatusLabel" aria-live="polite">
+                            <svg class="feather"><use href="#icon-toggle-left"></use></svg>
+                            <span> Extra Buttons Disabled</span>
+                        </label>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="extraButtonsToggle" data-toast-message="Extra Buttons" aria-labelledby="extraButtonsStatusLabel">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div id="extraButtonsControls" class="is-hidden">
+                        <div class="input-row">
+                            <div class="input-main-row">
+                                <label for="extraForwardSkipTime" class="input-label">
+                                    <svg class="feather"><use href="#icon-fast-forward"></use></svg>Extra Fwd:
+                                </label>
+                                <div class="input-controls-wrapper">
+                                    <div class="input-group">
+                                        <div class="custom-spinner-container">
+                                            <input type="number" id="extraForwardSkipTime" class="custom-spinner-input skip-time-input" value="30" min="1" max="99">
+                                            <div class="custom-spinner-buttons">
+                                                <button type="button" class="spinner-btn-up">▲</button>
+                                                <button type="button" class="spinner-btn-down">▼</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="input-row">
+                            <div class="input-main-row">
+                                <label for="extraBackwardSkipTime" class="input-label">
+                                    <svg class="feather"><use href="#icon-rewind"></use></svg>Extra Bwd:
+                                </label>
+                                <div class="input-controls-wrapper">
+                                    <div class="input-group">
+                                        <div class="custom-spinner-container">
+                                            <input type="number" id="extraBackwardSkipTime" class="custom-spinner-input skip-time-input" value="30" min="1" max="99">
+                                            <div class="custom-spinner-buttons">
+                                                <button type="button" class="spinner-btn-up">▲</button>
+                                                <button type="button" class="spinner-btn-down">▼</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                  <div class="popup-toggle-row">
                      <label for="buttonEnableToggle" class="toggle-label" id="buttonStatusLabel" aria-live="polite">
                          <svg class="feather"><use href="#icon-toggle-right"></use></svg>
