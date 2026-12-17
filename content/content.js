@@ -26,7 +26,6 @@ function deepFreeze(obj) {
 const cfg = deepFreeze({
     sel: {
         video:            '#movie_player video, video.html5-main-video, #player-container-id video, #id-tv-container video',
-        rightControls:    '.ytp-right-controls',
         chromeControls:   '.ytp-chrome-controls',
         timeDisplay:      '.ytp-time-display.notranslate',
         rightControlsFallbacks: [
@@ -44,18 +43,19 @@ const cfg = deepFreeze({
     },
     cls: {
         fwdBtn:    'ffBtnFfrw',
-        rwdBtn: 'rwBtnFfrw',
+        rwdBtn:    'rwBtnFfrw',
         extraFwdBtn: 'extraFfBtnFfrw',
         extraRwdBtn: 'extraRwBtnFfrw',
         container: 'buttonsContainer',
-        adClass:   'ad-showing',
     },
     indicatorId: 'yt-ffrw-skip-indicator',
     retry: { maxAttempts: 100, delayMs: 100 },
     observerRetry: { maxAttempts: 40, delayMs: 250 },
     timing: {
         holdThreshold:      400,
+        rapidTapWindow:     300,
         indicatorHideDelay: 500,
+        feedbackDeadline:   100,
     },
     debounce: {
         mutation:   400,
@@ -85,11 +85,12 @@ const CONTENT_DEFAULTS = Object.freeze({
     buttonPosition: 'left',
 });
 const CONTENT_SETTING_KEYS = Object.keys(CONTENT_DEFAULTS);
-const EXTENSION_BUTTON_QUERY = `.${cfg.cls.fwdBtn},.${cfg.cls.rwdBtn},.${cfg.cls.extraFwdBtn},.${cfg.cls.extraRwdBtn}`;
+const EXTENSION_BUTTON_QUERY = [cfg.cls.rwdBtn, cfg.cls.fwdBtn, cfg.cls.extraRwdBtn, cfg.cls.extraFwdBtn]
+    .map(name => `.${name}`).join(',');
 const OWNED_CONTAINER_ATTRIBUTE = 'data-ffrw-controls';
 
 function boundedInteger(value, fallback, min, max) {
-    const number = Number(value);
+    const number = Number(value ?? fallback);
     if (!Number.isFinite(number)) return fallback;
     return Math.round(Math.max(min, Math.min(max, number)));
 }
@@ -103,12 +104,10 @@ function normalizeContentSettings(raw = {}) {
     const normalized = { ...CONTENT_DEFAULTS };
     ['extensionEnabled', 'buttonSkipEnabled', 'keyboardShortcutsEnabled', 'ignoreBufferingProtection', 'extraButtonsEnabled']
         .forEach(key => { if (typeof raw[key] === 'boolean') normalized[key] = raw[key]; });
-    normalized.forwardSkipTime = boundedInteger(raw.forwardSkipTime, 10, 1, 99);
-    normalized.backwardSkipTime = boundedInteger(raw.backwardSkipTime, 10, 1, 99);
-    normalized.extraForwardSkipTime = boundedInteger(raw.extraForwardSkipTime, 30, 1, 99);
-    normalized.extraBackwardSkipTime = boundedInteger(raw.extraBackwardSkipTime, 30, 1, 99);
-    normalized.keyboardForward = boundedInteger(raw.keyboardForward, 5, 1, 99);
-    normalized.keyboardBackward = boundedInteger(raw.keyboardBackward, 5, 1, 99);
+    for (const key of ['forwardSkipTime', 'backwardSkipTime', 'extraForwardSkipTime',
+        'extraBackwardSkipTime', 'keyboardForward', 'keyboardBackward']) {
+        normalized[key] = boundedInteger(raw[key], CONTENT_DEFAULTS[key], 1, 99);
+    }
     normalized.seekInterval = boundedInteger(raw.seekInterval, 150, 50, 2000);
     normalized.progressBarUpdateDelay = boundedInteger(raw.progressBarUpdateDelay, 150, 0, 2000);
     normalized.navigationInitDelay = boundedInteger(raw.navigationInitDelay, 250, 0, 5000);
@@ -128,10 +127,12 @@ function isInPreviewPlayer(element) {
 }
 
 function findLastControl(selectors) {
+    const player = getMoviePlayer() ?? document;
     for (const sel of selectors) {
-        const candidates = Array.from(document.querySelectorAll(sel))
-            .filter(el => !isInPreviewPlayer(el));
-        if (candidates.length) return candidates[candidates.length - 1];
+        const candidates = player.querySelectorAll(sel);
+        for (let i = candidates.length - 1; i >= 0; i--) {
+            if (!isInPreviewPlayer(candidates[i])) return candidates[i];
+        }
     }
     return null;
 }
@@ -157,20 +158,18 @@ const PLAYER_CONTAINER_SELECTORS = [
 const PLAYER_CONTAINER_QUERY = PLAYER_CONTAINER_SELECTORS.join(',');
 
 function getMoviePlayer() {
-    if (state.cachedMoviePlayer?.isConnected) return state.cachedMoviePlayer;
+    if (state.cachedMoviePlayer?.isConnected && !isInPreviewPlayer(state.cachedMoviePlayer)) return state.cachedMoviePlayer;
     state.cachedMoviePlayer = findMoviePlayer();
     return state.cachedMoviePlayer;
 }
 
-function connectedElement(selector) {
-    const el = document.querySelector(selector);
-    return el?.isConnected ? el : null;
-}
-
 function findMoviePlayer() {
-    return PLAYER_CONTAINER_SELECTORS
-        .map(connectedElement)
-        .find(element => element && !isInPreviewPlayer(element)) ?? null;
+    for (const selector of PLAYER_CONTAINER_SELECTORS) {
+        for (const element of document.querySelectorAll(selector)) {
+            if (element.isConnected && !isInPreviewPlayer(element)) return element;
+        }
+    }
+    return null;
 }
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -188,25 +187,22 @@ const state = {
 
     navObserver:    null,
     playerObserver: null,
+    observedPlayer: null,
 
-    isBuffering:    false,
     videoListeners: null,
     keysAttached:  false,
     activeSeekKey: null,
+    activeSeekCode: null,
     seekInterval:  null,
     holdTimeout:   null,
     indicatorTimeout: null,
 
-    btnHoldTimeout:   null,
-    btnHoldInterval:  null,
-    btnIsHolding:     false,
-    btnHoldActiveBtn: null,
-    btnHoldDidSeek:   false,
-    btnHoldSuppressBtn: null,
-    btnHoldSuppressTimer: null,
+    activePress: null,
+    suppressClick: null,
 
     cachedMoviePlayer: null,
     settingsReadGeneration: 0,
+    settingsRetryTimer: null,
 };
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
@@ -245,11 +241,23 @@ function isWatchPage() {
     }
 }
 
+function sameWatchVideo(previousUrl) {
+    if (document.URL === previousUrl) return true;
+    if (!previousUrl || !isWatchPage()) return false;
+    const previous = new URL(previousUrl);
+    const current = new URL(document.URL);
+    const id = current.searchParams.get('v');
+    return Boolean(id) && previous.pathname === '/watch' && previous.origin === current.origin
+        && previous.searchParams.get('v') === id;
+}
+
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
 function isEditable(el) {
-    const tag = el?.tagName?.toUpperCase();
-    return [Boolean(el?.isContentEditable), EDITABLE_TAGS.has(tag)].includes(true);
+    // A web component receives the retargeted key event when its input has focus.
+    let focused = el;
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+    return Boolean(focused?.isContentEditable) || EDITABLE_TAGS.has(focused?.tagName?.toUpperCase());
 }
 
 const isFirefox = (() => { const r = navigator.userAgent.includes('Firefox'); return () => r; })();
@@ -259,6 +267,7 @@ const isFirefox = (() => { const r = navigator.userAgent.includes('Firefox'); re
 const statsQueue = { totalSecondsSkipped: 0, totalSkips: 0, buttonSkips: 0, keyboardSkips: 0 };
 let statsFlushTimer = null;
 let statsFlushInFlight = null;
+let statsRetryDelay = 0;
 
 function resetStatsQueue() {
     const delta = { ...statsQueue };
@@ -291,12 +300,16 @@ async function flushStats() {
     const operation = (async () => {
         try {
             await persistStatsDelta(delta);
+            statsRetryDelay = 0;
             return true;
         } catch (e) {
             restoreStatsQueue(delta);
-            logError('stats', e);
+            // Preserve the batch during outages without filling the entire
+            // diagnostics log or waking the background every two seconds.
+            if (!statsRetryDelay) logError('stats', e);
+            statsRetryDelay = Math.min(60000, statsRetryDelay * 2 || 2000);
             if (chrome.runtime?.id && statsFlushTimer === null) {
-                statsFlushTimer = setTimeout(flushStats, 2000);
+                statsFlushTimer = setTimeout(flushStats, statsRetryDelay);
             }
             return false;
         }
@@ -315,8 +328,8 @@ const Stats = {
         statsQueue.totalSkips          += 1;
         statsQueue.buttonSkips         += source === 'button'   ? 1 : 0;
         statsQueue.keyboardSkips       += source === 'keyboard' ? 1 : 0;
-        clearTimeout(statsFlushTimer);
-        statsFlushTimer = setTimeout(flushStats, 500);
+        // Keep long holds visible in the popup and bound the unflushed batch.
+        if (statsFlushTimer === null) statsFlushTimer = setTimeout(flushStats, 500);
     },
     flushNow() {
         clearTimeout(statsFlushTimer);
@@ -338,25 +351,26 @@ const VideoWatcher = {
         return null;
     },
 
-    _videoCandidate(v) {
-        const mp = v.closest(PLAYER_CONTAINER_QUERY);
-        if (isInPreviewPlayer(v)) return null;
-        return mp ? { video: v, moviePlayer: mp } : null;
-    },
-
-    _hasUsableState(v) {
-        if (!v.isConnected) return false;
-        if (typeof v.currentTime !== 'number') return false;
-        return v.readyState >= HTMLMediaElement.HAVE_METADATA;
-    },
-
     _bestVideo() {
-        const candidates = Array.from(document.querySelectorAll(cfg.sel.video))
-            .filter(v => this._hasUsableState(v))
-            .map(v => this._videoCandidate(v))
-            .filter(Boolean);
-        const preferred = candidates.find(({ moviePlayer }) => !moviePlayer.classList.contains(cfg.cls.adClass));
-        return videoFromCandidate(preferred ?? candidates[0]);
+        // Skip hover previews, detached videos and transient NaN timestamps.
+        // Limit selection to the active player, including during ad breaks.
+        const player = getMoviePlayer();
+        if (!player) return null;
+        let fallback = null;
+        let nested = null;
+        for (const video of player.querySelectorAll(cfg.sel.video)) {
+            if (!isUsableCachedVideo(video)) continue;
+            const owner = video.closest(PLAYER_CONTAINER_QUERY);
+            // During a swap the only playable video may be inside another
+            // player wrapper. Prefer direct ownership when both are present.
+            if (owner !== player) {
+                nested ??= video;
+                continue;
+            }
+            if (video.classList.contains('html5-main-video')) return video;
+            fallback ??= video;
+        }
+        return fallback ?? nested;
     },
 
     get() {
@@ -369,14 +383,16 @@ const VideoWatcher = {
 
     _attach(v) {
         this._detach(this._ref?.deref());
-        const listeners = createVideoListeners(v, this);
+        const listeners = createVideoListeners(v);
         addVideoListeners(v, listeners);
         this._ref            = new WeakRef(v);
         state.videoListeners = listeners;
-        state.isBuffering    = !v.paused && v.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
     },
 
     _detach(v) {
+        cancelSeekFeedback();
+        if (v === observedVideo) teardownVideoSrcObserver();
+        _intendedTime = null;
         const activeListeners = state.videoListeners;
         state.videoListeners = null;
         this._ref = null;
@@ -387,22 +403,20 @@ const VideoWatcher = {
 };
 
 function isUsableCachedVideo(video) {
-    return video.isConnected
+    return video?.isConnected
+        && !video.error && !video.hidden
+        && video.style.display !== 'none'
+        && video.style.visibility !== 'hidden'
+        && !isInPreviewPlayer(video)
         && Number.isFinite(video.currentTime)
         && video.readyState >= HTMLMediaElement.HAVE_METADATA;
 }
 
-function videoFromCandidate(candidate) {
-    return candidate?.video ?? null;
-}
-
 function detachVideoListeners(video, activeListeners) {
     if (!video || !activeListeners) return;
-    Object.entries(activeListeners).forEach(([ev, fn]) => removeVideoListener(video, ev, fn));
-}
-
-function removeVideoListener(video, eventName, listener) {
-    video.removeEventListener(eventName, listener);
+    for (const [eventName, listener] of Object.entries(activeListeners)) {
+        video.removeEventListener(eventName, listener);
+    }
 }
 
 function addVideoListeners(video, listeners) {
@@ -411,60 +425,47 @@ function addVideoListeners(video, listeners) {
     });
 }
 
-function createVideoListeners(video, watcher) {
-    const refreshBuffering = () => {
-        state.isBuffering = !video.paused && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
-    };
-    const clearBuffering = () => { state.isBuffering = false; };
+function createVideoListeners(video) {
     const onSeeking = () => {
-        if (!isRecentExtensionSeek()) {
+        const changedTarget = !isFirefox() && _intendedTime !== null && Math.abs(video.currentTime - _intendedTime) > 0.5;
+        if (changedTarget || !isRecentExtensionSeek()) {
+            cancelSeekFeedback();
+            _intendedTime = null;
             stopKeySeek();
             PlayerUI.stopHold();
         }
     };
-    const onSeeked = () => {
-        clearBuffering();
-        _intendedTime = null;
-    };
-    const onEnded = () => {
-        clearBuffering();
-        _intendedTime = null;
+    const resetSeek = () => {
+        cancelSeekFeedback();
         stopKeySeek();
-        PlayerUI.stopHold();
-    };
-    const onPause = () => {
-        queueMicrotask(() => {
-            if (video.paused && !video.seeking) clearBuffering();
-        });
-    };
-    const onDurationChange = () => {
-        if (!video.isConnected) return;
-        if (watcher._ref?.deref() !== video) watcher.get();
-        refreshBuffering();
+        PlayerUI.stopHold(true);
+        _intendedTime = null;
     };
 
     return {
-        waiting: refreshBuffering,
-        stalled: refreshBuffering,
-        loadstart: refreshBuffering,
-        playing: refreshBuffering,
-        canplay: refreshBuffering,
         seeking: onSeeking,
-        seeked: onSeeked,
-        ended: onEnded,
-        pause: onPause,
-        durationchange: onDurationChange,
+        seeked: () => { _intendedTime = null; },
+        ended: () => {
+            _intendedTime = null;
+            stopKeySeek();
+            PlayerUI.stopHold();
+        },
+        loadstart: resetSeek,
+        error: resetSeek,
+        emptied: resetSeek,
     };
 }
 
 // ─── VideoSrc observer ────────────────────────────────────────────────────────
 
-let _videoSrcObserver = null, _srcDebounceTimer = null;
+let _videoSrcObserver = null, _srcDebounceTimer = null, observedVideo = null;
 
 function observeVideoSrc() {
-    teardownVideoSrcObserver();
     const v = VideoWatcher._ref?.deref();
+    if (v && observedVideo === v) return;
+    teardownVideoSrcObserver();
     if (!v?.isConnected) return;
+    observedVideo = v;
     _videoSrcObserver = new MutationObserver(() => {
         clearTimeout(_srcDebounceTimer);
         _srcDebounceTimer = setTimeout(() => {
@@ -478,6 +479,7 @@ function observeVideoSrc() {
 }
 
 function teardownVideoSrcObserver() {
+    observedVideo = null;
     _videoSrcObserver?.disconnect(); _videoSrcObserver = null;
     if (_srcDebounceTimer !== null) { clearTimeout(_srcDebounceTimer); _srcDebounceTimer = null; }
 }
@@ -495,11 +497,21 @@ function isRecentExtensionSeek() {
     return monotonicNow() - _lastExtensionSeekAt < 250;
 }
 
-function canSeek(v) {
-    return Boolean(v)
-        && Number.isFinite(v.currentTime)
-        && v.readyState >= HTMLMediaElement.HAVE_METADATA
-        && (state.settings.ignoreBufferingProtection || !state.isBuffering);
+function canSeekTo(v, target, repeating) {
+    if (state.settings.ignoreBufferingProtection) return true;
+    // A paused seek can stall without "waiting". Read the media state on
+    // every press so clicks and shortcuts can't race the event handlers.
+    const ready = v.paused ? HTMLMediaElement.HAVE_CURRENT_DATA : HTMLMediaElement.HAVE_FUTURE_DATA;
+    if (!v.seeking && v.readyState >= ready) return true;
+    if (repeating) return false;
+
+    // Let a deliberate tap return to loaded footage without starting
+    // another network seek. Never queue inputs for later playback.
+    const ranges = v.buffered;
+    for (let i = 0; i < ranges.length; i++) {
+        if (target >= ranges.start(i) && target < ranges.end(i)) return true;
+    }
+    return false;
 }
 
 function seekBase(v) {
@@ -513,63 +525,104 @@ function clampedSeekTime(v, base, delta) {
     // currentTime can be NaN briefly during ad transitions or video element
     // reuse. Math.max(0, NaN) returns NaN, and setting currentTime = NaN
     // silently snaps the video to the beginning — so guard explicitly.
-    if (!Number.isFinite(base)) return null;
-    return Math.max(0, Math.min(Number.isFinite(v.duration) ? v.duration : Infinity, base + delta));
+    if (!Number.isFinite(base) || !Number.isFinite(delta)) return null;
+    // A live stream can have an infinite duration but only a sliding DVR
+    // window. Count the distance we can actually travel at either edge.
+    if (v.duration === Infinity) {
+        const ranges = v.seekable;
+        const target = base + delta;
+        let edge = null;
+        // A pause can leave currentTime just outside the DVR window.
+        // Prefer a valid destination even if the source has expired, and
+        // allow a skip to cross a gap when it lands in another range.
+        for (let i = 0; i < ranges.length; i++) {
+            const start = ranges.start(i);
+            const end = ranges.end(i);
+            if (target >= start && target <= end) return target;
+            if (target < start) return delta < 0 && start <= base ? start : edge;
+            if (end >= base) edge = end;
+        }
+        return edge;
+    }
+    if (!Number.isFinite(v.duration)) return null;
+    return Math.max(0, Math.min(v.duration, base + delta));
 }
 
-function seek(delta) {
+function seek(delta, repeating = false) {
     const v = VideoWatcher.get();
-    if (!canSeek(v)) return 0;
+    if (!v || v.error || v.readyState < HTMLMediaElement.HAVE_METADATA) return 0;
 
     const base = seekBase(v);
     const clamped = clampedSeekTime(v, base, delta);
-    if (clamped === null) return 0;
+    if (clamped === null || !canSeekTo(v, clamped, repeating)) return 0;
     const actualDelta = clamped - base;
     if (Math.abs(actualDelta) < 0.001) return 0;
     _lastExtensionSeekAt = monotonicNow();
     try { v.currentTime = clamped; } catch (e) { logError('seek', e); return 0; }
 
     _intendedTime = clamped;
-    nudgeProgressBar();
+    scheduleSeekFeedback(v, clamped);
     return actualDelta;
 }
 
-let _lastPBUpdate = 0;
+// A fullscreen decoder can still be presenting the old frame after the
+// currentTime write. Wait for the destination before waking YouTube's
+// controls. The keyboard animation follows the keypress independently.
+let pendingFeedback = null;
 
-const PROGRESS_SELECTORS = ['.ytp-progress-bar', '.ytp-scrubber-container', '.vjs-progress-holder', '.shaka-seek-bar'];
+function cancelSeekFeedback() {
+    const pending = pendingFeedback;
+    if (!pending) return;
+    pendingFeedback = null;
+    clearTimeout(pending.timer);
+    if (pending.frame !== null) pending.video.cancelVideoFrameCallback(pending.frame);
+}
+
+function scheduleSeekFeedback(video, target) {
+    const player = getMoviePlayer();
+    const fullscreen = document.fullscreenElement || player?.classList.contains('ytp-fullscreen');
+    // A rapid series of seeks shares one deadline so that even a paused or
+    // buffering player with no frame callbacks still shows the native time.
+    const deadline = pendingFeedback?.deadline ?? monotonicNow() + cfg.timing.feedbackDeadline;
+    cancelSeekFeedback();
+    if (!fullscreen || typeof video.requestVideoFrameCallback !== 'function') {
+        nudgeProgressBar();
+        return;
+    }
+    const pending = { video, deadline, frame: null };
+    pendingFeedback = pending;
+    const finish = () => {
+        if (pendingFeedback !== pending) return;
+        cancelSeekFeedback();
+        if (video.isConnected && isWatchPage() && !document.hidden) nudgeProgressBar();
+    };
+    const onFrame = (_now, frame) => {
+        if (pendingFeedback !== pending) return;
+        if (Math.abs(frame.mediaTime - target) < 0.25) finish();
+        else pending.frame = video.requestVideoFrameCallback(onFrame);
+    };
+    pending.timer = setTimeout(finish, Math.max(0, deadline - monotonicNow()));
+    pending.frame = video.requestVideoFrameCallback(onFrame);
+}
+
+let _lastPBUpdate = 0;
+let progressOffset = 0;
 
 function nudgeProgressBar() {
     const now = Date.now();
-    const delay = state.settings.progressBarUpdateDelay ?? 150;
-    const mp = progressBarUpdateTarget(now, delay);
-    if (!mp) return;
-    for (const sel of PROGRESS_SELECTORS) dispatchMouseMove(mp.querySelector(sel));
-}
-
-function shouldNudgeProgressBar(now, delay) {
-    return now - _lastPBUpdate >= delay;
-}
-
-function progressBarUpdateTarget(now, delay) {
-    if (!shouldNudgeProgressBar(now, delay)) return null;
+    const player = getMoviePlayer();
+    if (!player) return;
+    if (now - _lastPBUpdate < state.settings.progressBarUpdateDelay && !player.classList.contains('ytp-autohide')) return;
     _lastPBUpdate = now;
-    return getMoviePlayer();
-}
-
-function dispatchMouseMove(el) {
-    el?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true }));
-}
-
-function nudgePlayer() {
-    const mp = getMoviePlayer();
-    if (!mp) return;
-    const rect = mp.getBoundingClientRect();
-    mp.dispatchEvent(new MouseEvent('mousemove', {
+    // YouTube ignores repeated identical coordinates for autohide. Alternate
+    // near the center so the time stays visible without hovering the timeline.
+    const rect = player.getBoundingClientRect();
+    player.dispatchEvent(new MouseEvent('mousemove', {
         bubbles: true, cancelable: true,
-        clientX: rect.left + rect.width / 2,
+        clientX: rect.left + rect.width / 2 + progressOffset,
         clientY: rect.top + rect.height / 2,
     }));
-    nudgeProgressBar();
+    progressOffset = progressOffset === 0 ? 6 : 0;
 }
 
 // ─── SkipIndicator ────────────────────────────────────────────────────────────
@@ -606,6 +659,7 @@ function createSkipIndicatorElement() {
 
 const SkipIndicator = {
     _el: null,
+    _lastTap: -Infinity,
 
     get el() {
         if (this._el?.isConnected) return this._el;
@@ -620,13 +674,31 @@ const SkipIndicator = {
     show(seconds, direction, holding) {
         const el = this.el;
         if (!el) return;
-        el.querySelector('#yt-ffrw-skip-indicator-text').textContent = `${seconds}s`;
-        el.classList.remove('position-left', 'position-right', 'holding', 'anim-forward', 'anim-backward');
-        el.classList.add(indicatorPositionClass(direction));
-        setIndicatorAnimation(el, direction, holding);
-        el.classList.add('visible');
+        const forward = direction === 'forward';
+        const animation = forward ? 'anim-forward' : 'anim-backward';
+        const sameDirection = el.classList.contains(animation);
+        if (holding && sameDirection && el.classList.contains('holding')) return;
+        const now = monotonicNow();
+        const sweeping = el.classList.contains('rapid-tap') && el.classList.contains('visible');
+        const rapid = !holding && sameDirection && (sweeping || now - this._lastTap < cfg.timing.rapidTapWindow);
+        this._lastTap = holding ? -Infinity : now;
         clearTimeout(state.indicatorTimeout);
         state.indicatorTimeout = null;
+        // A burst has one continuous sweep. Further taps extend the
+        // visibility window without resetting the arrows mid-frame.
+        if (rapid && sweeping) return;
+        if (!rapid && !holding && sameDirection && !el.classList.contains('holding')) {
+            el.classList.remove(animation, 'rapid-tap');
+            void window.getComputedStyle(el.querySelector('.yt-ffrw-arrow-chevron')).animationName;
+        }
+        el.querySelector('#yt-ffrw-skip-indicator-text').textContent = `${seconds}s`;
+        el.classList.toggle('position-right', forward);
+        el.classList.toggle('position-left', !forward);
+        el.classList.toggle('anim-forward', forward);
+        el.classList.toggle('anim-backward', !forward);
+        el.classList.toggle('rapid-tap', rapid);
+        el.classList.toggle('holding', holding);
+        el.classList.add('visible');
     },
 
     scheduleHide() {
@@ -637,24 +709,11 @@ const SkipIndicator = {
     remove() {
         clearTimeout(state.indicatorTimeout);
         state.indicatorTimeout = null;
+        this._lastTap = -Infinity;
         this._el?.remove();
         this._el = null;
     },
 };
-
-function indicatorPositionClass(direction) {
-    return direction === 'forward' ? 'position-right' : 'position-left';
-}
-
-function indicatorAnimationClass(direction) {
-    return direction === 'forward' ? 'anim-forward' : 'anim-backward';
-}
-
-function setIndicatorAnimation(el, direction, holding) {
-    if (holding) el.classList.add('holding');
-    else void el.offsetWidth;
-    el.classList.add(indicatorAnimationClass(direction));
-}
 
 // ─── PlayerUI ─────────────────────────────────────────────────────────────────
 
@@ -690,25 +749,56 @@ function appendSeekChevrons(group, points) {
     });
 }
 
-function runButtonSeek(delta) {
-    const actualDelta = seek(delta);
+function runButtonSeek(delta, repeating = false) {
+    if (injectionDisabled()) return 0;
+    const actualDelta = seek(delta, repeating);
     if (!actualDelta) return 0;
     Stats.track(actualDelta, 'button');
-    nudgePlayer();
     return actualDelta;
+}
+
+// A YouTube navigation can swap the movie before its navigation events
+// arrive. A press belongs only to the page and video it started on.
+function captureSeekSource() {
+    const url = document.URL;
+    const ref = VideoWatcher._ref;
+    return () => sameWatchVideo(url) && !document.hidden && VideoWatcher._ref === ref
+        && (!ref || isUsableCachedVideo(ref.deref()));
 }
 
 function preservePageKeyboardFocus(event) {
     if (event.button === 0) event.preventDefault();
 }
 
-function canInjectButtons() {
-    return [state.settings.extensionEnabled, state.settings.buttonSkipEnabled, isWatchPage(), Boolean(VideoWatcher.get())].every(Boolean);
-}
-
 const PlayerUI = {
-    _holdListeners: [],
+    _buttons: [],
     _btnListeners:  [],
+
+    _buildExtraSVG(seconds, type) {
+        const svg = createSvgElement('svg', {
+            height: 36, width: 36, viewBox: '0 0 36 36',
+            'aria-hidden': 'true', focusable: 'false',
+        });
+        svg.style.cssText = 'margin:auto;padding:0;';
+        // Mirror the symbol alone so the number stays upright in both directions.
+        const arrow = createSvgElement('path', {
+            d: 'M5 23 H23 V20 L31 24.25 L23 28.5 V25.5 H5 Z',
+            fill: 'white',
+        });
+        if (type === 'rwd') arrow.setAttribute('transform', 'translate(36 0) scale(-1 1)');
+        const text = createSvgElement('text', {
+            class: 'extra-label', x: 18, y: 18.8,
+            'text-anchor': 'middle', fill: 'white',
+        });
+        text.style.cssText = "font: bold 14px 'Roboto','Arial',sans-serif;user-select:none;";
+        text.textContent = String(seconds);
+        const hold = createSvgElement('g', {
+            class: 'extra-seek hidden', transform: 'translate(30 24.5) scale(-0.31)',
+        });
+        appendSeekChevrons(hold, BUTTON_SVG[type].seekPoints);
+        svg.append(arrow, text, hold);
+        return svg;
+    },
 
     _buildSVG(seconds, type) {
         const art = BUTTON_SVG[type];
@@ -748,128 +838,98 @@ const PlayerUI = {
         this._btnListeners = [];
     },
 
-    _makeBtn(classes, seconds, type) {
+    _makeBtn(className, delta, extra = false) {
+        const seconds = Math.abs(delta);
+        const type = delta > 0 ? 'fwd' : 'rwd';
         const direction = type === 'fwd' ? 'Forward' : 'Rewind';
         const btn = document.createElement('div');
-        btn.classList.add('ytp-button', 'ytp-autohide-fade-transition', ...classes);
+        btn.classList.add('ytp-button', 'ytp-autohide-fade-transition', className);
         btn.style.cssText = 'display:flex;width:auto;padding:0 7px;';
+        // The smaller artwork already has a 5px inset. Keep the outside
+        // padding for the pill and take the extra space out of the inner gap.
+        if (extra) {
+            if (delta < 0) btn.style.paddingRight = '0';
+            else btn.style.paddingLeft = '0';
+        }
         btn.setAttribute('role', 'button');
         btn.tabIndex = 0;
-        btn.setAttribute('aria-label', `${direction} ${seconds} seconds`);
+        btn.setAttribute('aria-label', `${extra ? 'Extra ' : ''}${direction} ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`);
         // Before v5 these controls were not focusable, so mouse clicks never
         // moved keyboard focus into YouTube's player. Preserve that behavior
         // for pointer users without removing keyboard accessibility.
         this._addBtnListener(btn, 'mousedown', preservePageKeyboardFocus);
-        btn.appendChild(this._buildSVG(seconds, type));
+        btn.appendChild(extra ? this._buildExtraSVG(seconds, type) : this._buildSVG(seconds, type));
+        const art = BUTTON_SVG[type];
+        this._wireButton(btn, delta, extra ? '.extra-seek' : '.' + art.seekClass, extra ? '.extra-label' : '.' + art.textClass);
         return btn;
     },
 
     _attachHoldSeek(btn, delta, iconSel, textSel) {
-        const toggleHoldVisual = (holding) => requestAnimationFrame(() => {
-            btn.querySelector(iconSel)?.classList.toggle('hidden', !holding);
-            btn.querySelector(textSel)?.classList.toggle('hidden', holding);
-        });
-
-        const clearHoldTimers = () => {
-            clearTimeout(state.btnHoldTimeout);
-            clearInterval(state.btnHoldInterval);
-        };
-
-        const performHeldSeek = () => {
-            const actualDelta = runButtonSeek(delta);
-            if (actualDelta) {
-                state.btnHoldDidSeek = true;
-                state.btnHoldSuppressBtn = btn;
-            }
-            return actualDelta;
-        };
-
-        const startHoldLoop = () => {
-            state.btnHoldInterval = setInterval(() => {
-                if (!isWatchPage()) { stopHold(); return; }
-                performHeldSeek();
-            }, state.settings.seekInterval ?? 150);
-        };
-
-        const startHold = event => {
+        this._addBtnListener(btn, 'pointerdown', event => {
             if (event.button !== 0 || !event.isPrimary) return;
-            PlayerUI.stopHold(true);
-            clearHoldTimers();
-            clearTimeout(state.btnHoldSuppressTimer);
-            state.btnHoldDidSeek = false;
-            state.btnHoldSuppressBtn = null;
-            state.btnHoldTimeout = setTimeout(() => {
-                state.btnIsHolding     = true;
-                state.btnHoldActiveBtn = btn;
-                toggleHoldVisual(true);
-                performHeldSeek();
-                startHoldLoop();
+            this.stopHold();
+            state.suppressClick = null;
+            const press = { btn, iconSel, textSel, pointerId: event.pointerId };
+            const sameSource = captureSeekSource();
+            state.activePress = press;
+            const repeat = () => {
+                if (!btn.isConnected || !sameSource()) {
+                    this.stopHold();
+                    return;
+                }
+                if (runButtonSeek(delta, true)) state.suppressClick = btn;
+            };
+            press.timer = setTimeout(() => {
+                btn.querySelector(iconSel)?.classList.remove('hidden');
+                btn.querySelector(textSel)?.classList.add('hidden');
+                press.interval = setInterval(repeat, state.settings.seekInterval);
+                repeat();
             }, cfg.timing.holdThreshold);
-        };
 
-        const stopHold = (discardSuppression = false) => {
-            clearHoldTimers();
-
-            if (state.btnIsHolding && state.btnHoldActiveBtn === btn) {
-                toggleHoldVisual(false);
-                state.btnIsHolding     = false;
-                state.btnHoldActiveBtn = null;
-            }
-            if (discardSuppression && state.btnHoldSuppressBtn === btn) {
-                clearTimeout(state.btnHoldSuppressTimer);
-                state.btnHoldDidSeek = false;
-                state.btnHoldSuppressBtn = null;
-            } else if (state.btnHoldSuppressBtn === btn) {
-                clearTimeout(state.btnHoldSuppressTimer);
-                state.btnHoldSuppressTimer = setTimeout(() => {
-                    if (state.btnHoldSuppressBtn !== btn) return;
-                    state.btnHoldDidSeek = false;
-                    state.btnHoldSuppressBtn = null;
-                }, 1000);
-            }
-        };
-
-        const onPointerUp = () => stopHold(false);
-        const onCancel = () => stopHold(true);
-        btn.addEventListener('pointerdown', startHold);
-        window.addEventListener('pointerup', onPointerUp);
-        window.addEventListener('pointercancel', onCancel);
-        window.addEventListener('blur', onCancel);
-        document.addEventListener('contextmenu', onCancel);
-
-        this._holdListeners.push({ btn, startHold, stopHold, onPointerUp, onCancel });
+            // Only the active pointer needs release listeners, including when
+            // it leaves the button or YouTube consumes the bubbling event.
+            press.release = e => {
+                if (e.pointerId !== press.pointerId) return;
+                this.stopHold(e.type === 'pointercancel' || !sameSource());
+            };
+            press.cancel = () => this.stopHold(true);
+            window.addEventListener('pointerup', press.release, true);
+            window.addEventListener('pointercancel', press.release, true);
+            window.addEventListener('blur', press.cancel);
+            document.addEventListener('contextmenu', press.cancel);
+            document.addEventListener('visibilitychange', press.cancel);
+        });
     },
 
-    _removeHoldListeners() {
-        for (const { btn, startHold, stopHold, onPointerUp, onCancel } of this._holdListeners) {
-            stopHold(true);
-            btn.removeEventListener('pointerdown', startHold);
-            window.removeEventListener('pointerup', onPointerUp);
-            window.removeEventListener('pointercancel', onCancel);
-            window.removeEventListener('blur', onCancel);
-            document.removeEventListener('contextmenu', onCancel);
-        }
-        this._holdListeners = [];
-    },
-
-    stopHold(discardSuppression = false) {
-        this._holdListeners.forEach(({ stopHold }) => stopHold(discardSuppression));
+    stopHold(cancelled = true) {
+        const press = state.activePress;
+        if (!press) return;
+        // If navigation or a media reset cancels a press, its later native
+        // click must not seek the replacement video.
+        if (cancelled) state.suppressClick = press.btn;
+        state.activePress = null;
+        clearTimeout(press.timer);
+        clearInterval(press.interval);
+        press.btn.querySelector(press.iconSel)?.classList.add('hidden');
+        press.btn.querySelector(press.textSel)?.classList.remove('hidden');
+        window.removeEventListener('pointerup', press.release, true);
+        window.removeEventListener('pointercancel', press.release, true);
+        window.removeEventListener('blur', press.cancel);
+        document.removeEventListener('contextmenu', press.cancel);
+        document.removeEventListener('visibilitychange', press.cancel);
     },
 
     _isPlaced(pos) {
-        const rwd = document.querySelector(`.${cfg.cls.rwdBtn}`);
-        const fwd = document.querySelector(`.${cfg.cls.fwdBtn}`);
-        if (!rwd || !fwd) return false;
-
-        const extraRwd = document.querySelector(`.${cfg.cls.extraRwdBtn}`);
-        const extraFwd = document.querySelector(`.${cfg.cls.extraFwdBtn}`);
-        const wantExtra = Boolean(state.settings.extraButtonsEnabled);
-        if (wantExtra !== Boolean(extraRwd && extraFwd)) return false;
-
-        const mainOk = pos === 'left' ? isLeftButtonPlacement(rwd, fwd) : isRightButtonPlacement(rwd, fwd);
-        if (!mainOk) return false;
-        if (!wantExtra) return true;
-        return pos === 'left' ? isLeftButtonPlacement(extraRwd, extraFwd) : isRightButtonPlacement(extraRwd, extraFwd)
+        const expected = state.settings.extraButtonsEnabled ? 4 : 2;
+        if (this._buttons.length !== expected) return false;
+        const player = getMoviePlayer();
+        if (!player) return false;
+        const found = player.querySelectorAll(EXTENSION_BUTTON_QUERY);
+        if (found.length !== expected || this._buttons.some((btn, i) => btn !== found[i])) return false;
+        const parent = this._buttons[0].parentElement;
+        if (!parent || !this._buttons.every(btn => btn.parentElement === parent)) return false;
+        if (pos === 'right') return parent === getRightControls();
+        return parent.hasAttribute(OWNED_CONTAINER_ATTRIBUTE) && parent.parentElement === getLeftControls();
     },
 
     inject() {
@@ -878,53 +938,43 @@ const PlayerUI = {
     },
 
     _inject() {
-        const {
-            buttonPosition: pos = 'left',
-            forwardSkipTime: fwd = 10,
-            backwardSkipTime: bwd = 10,
-            extraButtonsEnabled = false,
-            extraForwardSkipTime: extraFwd = 30,
-            extraBackwardSkipTime: extraBwd = 30,
-        } = state.settings;
-        if (!canInjectButtons()) { this.remove(); return false; }
-        if (this._isPlaced(pos)) { observeVideoSrc(); return true; }
-        this.remove();
-        const buttons = this._makeSkipButtons(fwd, bwd, extraButtonsEnabled, extraFwd, extraBwd);
-        if (!this._placeButtons(pos, buttons)) { this.remove(); return false; }
+        const { buttonPosition: pos } = state.settings;
+        if (!VideoWatcher.get()) {
+            if (this._buttons.length) this.remove();
+            return false;
+        }
+        if (!this._isPlaced(pos)) {
+            const bar = pos === 'right' ? getRightControls() : getLeftControls();
+            if (!bar) return false;
+            this.remove();
+            this._buttons = this._makeSkipButtons();
+            if (pos === 'right') bar.prepend(...this._buttons);
+            else this._placeLeftButtons(bar, this._buttons);
+        }
         observeVideoSrc();
         return true;
     },
 
-    _wrapPair(buttons, css) {
-        const w = document.createElement('div');
-        w.classList.add(cfg.cls.container, 'ytp-autohide-fade-transition');
-        w.setAttribute(OWNED_CONTAINER_ATTRIBUTE, '');
-        w.style.cssText = css;
-        w.append(...buttons);
-        return w;
-    },
-
-    _makeSkipButtons(fwd, bwd, extraEnabled, extraFwd, extraBwd) {
-        const fwdBtn = this._makeBtn([cfg.cls.fwdBtn], fwd, 'fwd');
-        const rwdBtn = this._makeBtn([cfg.cls.rwdBtn], bwd, 'rwd');
-        this._wireButton(fwdBtn, fwd, '.f-seek', '.f-icon-text');
-        this._wireButton(rwdBtn, -bwd, '.b-seek', '.b-icon-text');
-        
-        if (!extraEnabled) return { fwdBtn, rwdBtn, extraFwdBtn: null, extraRwdBtn: null };
-
-        const extraFwdBtn = this._makeBtn([cfg.cls.extraFwdBtn], extraFwd, 'fwd');
-        const extraRwdBtn = this._makeBtn([cfg.cls.extraRwdBtn], extraBwd, 'rwd');
-        this._wireButton(extraFwdBtn, extraFwd, '.f-seek', '.f-icon-text');
-        this._wireButton(extraRwdBtn, -extraBwd, '.b-seek', '.b-icon-text');
-        return { fwdBtn, rwdBtn, extraFwdBtn, extraRwdBtn };
+    _makeSkipButtons() {
+        const s = state.settings;
+        const buttons = [
+            this._makeBtn(cfg.cls.rwdBtn, -s.backwardSkipTime),
+            this._makeBtn(cfg.cls.fwdBtn, s.forwardSkipTime),
+        ];
+        if (s.extraButtonsEnabled) {
+            buttons.unshift(this._makeBtn(cfg.cls.extraRwdBtn, -s.extraBackwardSkipTime, true));
+            buttons.push(this._makeBtn(cfg.cls.extraFwdBtn, s.extraForwardSkipTime, true));
+        }
+        buttons.forEach(btn => { btn.style.margin = '0'; });
+        return buttons;
     },
 
     _wireButton(btn, delta, iconSel, textSel) {
-        this._addBtnListener(btn, 'click', () => {
-            if (state.btnHoldDidSeek && state.btnHoldSuppressBtn === btn) {
-                clearTimeout(state.btnHoldSuppressTimer);
-                state.btnHoldDidSeek = false;
-                state.btnHoldSuppressBtn = null;
+        this._addBtnListener(btn, 'click', event => {
+            // A hold already sought on the timer. A new pointerdown clears
+            // suppression, and assistive-technology clicks have detail zero.
+            if (state.suppressClick === btn && event.detail !== 0) {
+                state.suppressClick = null;
                 return;
             }
             runButtonSeek(delta);
@@ -938,59 +988,31 @@ const PlayerUI = {
         this._attachHoldSeek(btn, delta, iconSel, textSel);
     },
 
-    _placeButtons(pos, buttons) {
-        return pos === 'right'
-            ? this._placeRightButtons(buttons)
-            : this._placeLeftButtons(buttons);
-    },
-
-    _placeRightButtons({ rwdBtn, fwdBtn, extraRwdBtn, extraFwdBtn }) {
-        fwdBtn.style.margin = rwdBtn.style.margin = '0';
-        const rightBar = getRightControls();
-        if (!rightBar) return false;
-        if (extraFwdBtn) {
-            extraFwdBtn.style.margin = '0';
-            rightBar.prepend(extraFwdBtn);
+    _placeLeftButtons(left, buttons) {
+        const container = document.createElement('div');
+        container.classList.add(cfg.cls.container, 'ytp-autohide-fade-transition');
+        container.setAttribute(OWNED_CONTAINER_ATTRIBUTE, '');
+        container.style.cssText = 'display:flex;padding:0;margin:auto 7px auto -1px;';
+        // Use the same YouTube sizing on the outer pair. Only the outside
+        // corners are rounded, including in fullscreen and compact layouts.
+        for (let i = 0; i < buttons.length / 2; i++) {
+            const rwdBtn = buttons[i];
+            const fwdBtn = buttons[buttons.length - i - 1];
+            fwdBtn.classList.add('ytp-next-button', 'ytp-playlist-ui');
+            rwdBtn.classList.add('ytp-prev-button');
+            fwdBtn.style.borderTopLeftRadius = fwdBtn.style.borderBottomLeftRadius = '0';
+            rwdBtn.style.borderTopRightRadius = rwdBtn.style.borderBottomRightRadius = '0';
+            if (i > 0) fwdBtn.style.borderRadius = rwdBtn.style.borderRadius = '0';
         }
-        rightBar.prepend(fwdBtn);
-        rightBar.prepend(rwdBtn);
-        if (extraRwdBtn) {
-            extraRwdBtn.style.margin = '0';
-            rightBar.prepend(extraRwdBtn);
-        }
-        return true;
-    },
-
-    _placeLeftButtons({ rwdBtn, fwdBtn, extraRwdBtn, extraFwdBtn }) {
-        const left = getLeftControls();
-        if (!left) return false;
-
-        fwdBtn.classList.add('ytp-next-button', 'ytp-playlist-ui');
-        rwdBtn.classList.add('ytp-prev-button');
-
-        const ordered = extraRwdBtn
-            ? [extraRwdBtn, rwdBtn, fwdBtn, extraFwdBtn]
-            : [rwdBtn, fwdBtn];
-
-        ordered.forEach((btn, idx) => {
-            btn.style.margin = '0';
-            if (idx === 0) {
-                btn.style.cssText += 'border-top-right-radius:0;border-bottom-right-radius:0;';
-            } else if (idx === ordered.length - 1) {
-                btn.style.cssText += 'border-top-left-radius:0;border-bottom-left-radius:0;';
-            } else {
-                btn.style.cssText += 'border-radius:0;';
-            }
-        });
-
-        const container = this._wrapPair(ordered, 'display:flex;padding:0;margin:auto 7px auto -1px;');
+        container.append(...buttons);
         const time = left.querySelector(cfg.sel.timeDisplay);
         left.insertBefore(container, time ? time.nextSibling : null);
-        return true;
     },
 
     remove() {
-        this._removeHoldListeners();
+        this.stopHold();
+        state.suppressClick = null;
+        this._buttons = [];
         this._removeBtnListeners();
         document.querySelectorAll(`.${cfg.cls.container}`).forEach(container => {
             if (isOwnedButtonContainer(container)) container.remove();
@@ -1004,33 +1026,6 @@ function isOwnedButtonContainer(container) {
         || Boolean(container.querySelector(EXTENSION_BUTTON_QUERY));
 }
 
-function getButtonContainer(button) {
-    const container = button?.closest?.(`.${cfg.cls.container}`);
-    return container && isOwnedButtonContainer(container) ? container : null;
-}
-
-function containerHasButtons(container, rwd, fwd) {
-    return Boolean(container?.contains(rwd) && container.contains(fwd));
-}
-
-function isLeftButtonPlacement(rwd, fwd) {
-    const container = getButtonContainer(rwd);
-    const left      = getLeftControls();
-    return Boolean(left?.contains(container) && containerHasButtons(container, rwd, fwd));
-}
-
-function isLegacyRightPlacement(rwd, fwd) {
-    const container = getButtonContainer(rwd);
-    const chrome    = document.querySelector(cfg.sel.chromeControls);
-    const right     = document.querySelector(cfg.sel.rightControls);
-    return Boolean(chrome?.contains(container) && container?.nextElementSibling === right && containerHasButtons(container, rwd, fwd));
-}
-
-function isRightButtonPlacement(rwd, fwd) {
-    const rightBar = getRightControls();
-    return rightBar ? rightBar.contains(rwd) && rightBar.contains(fwd) : isLegacyRightPlacement(rwd, fwd);
-}
-
 // ─── Retry injection ──────────────────────────────────────────────────────────
 
 function clearRetryTimer() {
@@ -1040,7 +1035,7 @@ function clearRetryTimer() {
 }
 
 function injectionDisabled() {
-    return [isWatchPage(), state.settings.extensionEnabled, state.settings.buttonSkipEnabled].includes(false);
+    return !state.settings.extensionEnabled || !state.settings.buttonSkipEnabled || !isWatchPage();
 }
 
 function resetRetryState() {
@@ -1077,31 +1072,23 @@ function normalizeHotkey(key) {
 }
 
 function keyboardIntentFor(key) {
-    const intents = [forwardKeyboardIntent(), backwardKeyboardIntent()];
     const normalizedKey = normalizeHotkey(key);
-    const intent = intents.find(item => normalizeHotkey(item.key) === normalizedKey);
-    return intent ?? null;
-}
-
-function forwardKeyboardIntent() {
-    const amount = state.settings.keyboardForward ?? 5;
-    return { key: state.settings.keyboardForwardKey, direction: 'forward', amount, delta: amount };
-}
-
-function backwardKeyboardIntent() {
-    const amount = state.settings.keyboardBackward ?? 5;
-    return { key: state.settings.keyboardBackwardKey, direction: 'backward', amount, delta: -amount };
-}
-
-function hasBlockedModifier(e) {
-    return !MEDIA_KEYS.has(e.key) && [e.ctrlKey, e.metaKey, e.altKey, e.shiftKey].includes(true);
+    const s = state.settings;
+    if (normalizedKey === s.keyboardForwardKey) {
+        return { key: normalizedKey, direction: 'forward', amount: s.keyboardForward, delta: s.keyboardForward };
+    }
+    if (normalizedKey === s.keyboardBackwardKey) {
+        return { key: normalizedKey, direction: 'backward', amount: s.keyboardBackward, delta: -s.keyboardBackward };
+    }
+    return null;
 }
 
 function isInteractiveEventTarget(e) {
     // This is the focus guard used by the final pre-v5 release. Player buttons,
     // links, and sliders must not disable configured shortcuts; only genuine
     // editing contexts retain their native keyboard input.
-    return isEditable(document.activeElement)
+    return e.isComposing || isEditable(document.activeElement) || isEditable(e.target)
+        || isEditable(e.composedPath?.()[0])
         || Boolean(e.target?.closest?.('[contenteditable="true"]'));
 }
 
@@ -1110,26 +1097,16 @@ function consumeKeyboardEvent(e) {
     e.stopImmediatePropagation();
 }
 
-function keyboardInputState(e) {
-    return {
-        enabled: state.settings.extensionEnabled && state.settings.keyboardShortcutsEnabled && isWatchPage(),
-        interactive: isInteractiveEventTarget(e),
-        intent: keyboardIntentFor(e.key),
-        blocked: hasBlockedModifier(e),
-    };
-}
-
-function shouldIgnoreKeyboardInput(input) {
-    return [Boolean(input.intent), !input.blocked].includes(false);
-}
-
 function handleKey(e) {
-    const input = keyboardInputState(e);
-    if (!input.enabled) return;
-    if (input.interactive) { stopKeySeek(); return; }
-    if (shouldIgnoreKeyboardInput(input)) return;
+    if (!state.settings.extensionEnabled || !state.settings.keyboardShortcutsEnabled) return;
+    const intent = keyboardIntentFor(e.key);
+    if (!intent || !isWatchPage()) return;
+    if (isInteractiveEventTarget(e)) { stopKeySeek(); return; }
+    if (!MEDIA_KEYS.has(e.key) && (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) return;
     consumeKeyboardEvent(e);
-    runKeyIntent(e, input.intent);
+    // Only our own timer repeats. An OS repeat arriving after a blur, scrub,
+    // direction change or settings update must not restart a cancelled hold.
+    if (!e.repeat) runKeyIntent(e, intent);
 }
 
 function onKeyDown(e) {
@@ -1138,17 +1115,25 @@ function onKeyDown(e) {
 
 function onKeyUp(e) {
     if (MEDIA_KEYS.has(e.key)) { handleKey(e); return; }
-    stopIfActiveKey(e.key);
+    // Releasing "1" while Shift is down reports "!" but still has code Digit1.
+    if (state.activeSeekCode && e.code === state.activeSeekCode) stopKeySeek();
+    else stopIfActiveKey(e.key);
 }
 
 function onKeyVisibility() {
-    if (document.hidden) stopKeySeek();
+    if (document.hidden) {
+        Stats.flushNow();
+        stopKeySeek();
+        cancelSeekFeedback();
+        SkipIndicator.remove();
+    }
 }
 
 function stopKeySeek() {
     if (!state.activeSeekKey) return;
     clearTimeout(state.holdTimeout); clearInterval(state.seekInterval);
     state.holdTimeout = state.seekInterval = state.activeSeekKey = null;
+    state.activeSeekCode = null;
     SkipIndicator.scheduleHide();
 }
 
@@ -1161,34 +1146,47 @@ function runKeyIntent(e, intent) {
         runMediaKeyIntent(intent);
         return;
     }
-    startKeySeek(e.key, intent.delta, intent.amount, intent.direction);
+    startKeySeek(e.key, intent, e.code);
 }
 
 function runMediaKeyIntent(intent) {
     stopKeySeek();
-    const actualDelta = seek(intent.delta);
-    if (actualDelta) Stats.track(actualDelta, 'keyboard');
-    SkipIndicator.show(intent.amount, intent.direction, false);
+    runKeyboardSeek(intent);
     SkipIndicator.scheduleHide();
 }
 
-function startKeySeek(key, delta, amount, dir) {
+function runKeyboardSeek(intent, repeating = false) {
+    const actualDelta = seek(intent.delta, repeating);
+    if (actualDelta) {
+        Stats.track(actualDelta, 'keyboard');
+    } else {
+        // A press against the start or end still gets visual feedback, but
+        // must not inflate the statistics or announce a blocked network seek.
+        const video = VideoWatcher._ref?.deref();
+        if (!video || clampedSeekTime(video, video.currentTime, intent.delta) !== video.currentTime) return;
+    }
+    SkipIndicator.show(intent.amount, intent.direction, repeating);
+}
+
+function startKeySeek(key, intent, code = null) {
     const normalizedKey = normalizeHotkey(key);
     if (state.activeSeekKey === normalizedKey) return;
-    stopKeySeek(); state.activeSeekKey = normalizedKey;
-    const actualDelta = seek(delta);
-    if (actualDelta) Stats.track(actualDelta, 'keyboard');
-    SkipIndicator.show(amount, dir, false);
+    stopKeySeek();
+    state.activeSeekKey = normalizedKey;
+    state.activeSeekCode = code;
+    runKeyboardSeek(intent);
+    const sameSource = captureSeekSource();
     state.holdTimeout = setTimeout(() => {
         if (state.activeSeekKey !== normalizedKey) return;
-        SkipIndicator.show(amount, dir, true);
         const repeatSeek = () => {
-            const repeatedDelta = seek(delta);
-            if (repeatedDelta) Stats.track(repeatedDelta, 'keyboard');
-            nudgePlayer();
+            if (!sameSource() || isEditable(document.activeElement)) {
+                stopKeySeek();
+                return;
+            }
+            runKeyboardSeek(intent, true);
         };
-        repeatSeek();
         state.seekInterval = setInterval(repeatSeek, state.settings.seekInterval ?? 150);
+        repeatSeek();
     }, cfg.timing.holdThreshold);
 }
 
@@ -1198,7 +1196,6 @@ const KeyHandler = {
         document.addEventListener('keydown', onKeyDown, true);
         document.addEventListener('keyup',   onKeyUp,   true);
         window.addEventListener('blur', stopKeySeek);
-        document.addEventListener('visibilitychange', onKeyVisibility);
         state.keysAttached = true;
     },
     detach() {
@@ -1206,7 +1203,6 @@ const KeyHandler = {
         document.removeEventListener('keydown', onKeyDown, true);
         document.removeEventListener('keyup',   onKeyUp,   true);
         window.removeEventListener('blur', stopKeySeek);
-        document.removeEventListener('visibilitychange', onKeyVisibility);
         stopKeySeek(); state.keysAttached = false;
     },
 };
@@ -1215,54 +1211,56 @@ const KeyHandler = {
 
 const debouncedTryInject = debounce(() => { if (state.settings.extensionEnabled) tryInject(0); }, cfg.debounce.mutation);
 
-// Pre-compute the combined control-bar selector list used in childList checks
-// so it isn't re-allocated on every mutation callback invocation.
-const ALL_CONTROL_FALLBACKS = [...cfg.sel.rightControlsFallbacks, ...cfg.sel.leftControlsFallbacks];
-const OBSERVED_CONTROL_SELECTORS = [
+// YouTube updates captions, timestamps and the progress bar constantly. Check
+// each changed subtree once and ignore our own insertions.
+const OBSERVED_CONTROL_QUERY = [
     cfg.sel.chromeControls,
-    ...ALL_CONTROL_FALLBACKS,
-    `.${cfg.cls.fwdBtn}`,
-    `.${cfg.cls.rwdBtn}`,
-    `.${cfg.cls.extraFwdBtn}`,
-    `.${cfg.cls.extraRwdBtn}`,
-];
-const EXTENSION_CONTROL_SELECTORS = [
-    `.${cfg.cls.container}`,
-    `.${cfg.cls.fwdBtn}`,
-    `.${cfg.cls.rwdBtn}`,
-    `.${cfg.cls.extraFwdBtn}`,
-    `.${cfg.cls.extraRwdBtn}`,
-];
+    ...cfg.sel.rightControlsFallbacks,
+    ...cfg.sel.leftControlsFallbacks,
+    EXTENSION_BUTTON_QUERY,
+].join(',');
 
-function matchesAnySelector(node, selectors) {
-    return selectors.some(sel => node.matches?.(sel) || node.querySelector?.(sel));
-}
-
-function isExtensionControlNode(node) {
-    return matchesAnySelector(node, EXTENSION_CONTROL_SELECTORS);
-}
-
-function childListTouchesControls(mutation) {
-    const added = [...mutation.addedNodes]
-        .filter(node => node.nodeType === 1 && !isExtensionControlNode(node));
-    const removed = [...mutation.removedNodes].filter(node => node.nodeType === 1);
-    const changed = [...added, ...removed];
-    return changed.some(node => matchesAnySelector(node, OBSERVED_CONTROL_SELECTORS));
+function touchesControls(node) {
+    return node.nodeType === 1 && (node.matches(OBSERVED_CONTROL_QUERY) || node.querySelector(OBSERVED_CONTROL_QUERY));
 }
 
 function mutationNeedsReinject(mutation) {
-    return mutation.type === 'childList' && childListTouchesControls(mutation);
+    for (const node of mutation.removedNodes) {
+        if (touchesControls(node)) return true;
+    }
+    for (const node of mutation.addedNodes) {
+        if (node.nodeType !== 1 || node.hasAttribute(OWNED_CONTAINER_ATTRIBUTE) || PlayerUI._buttons.includes(node)) continue;
+        if (touchesControls(node)) return true;
+    }
+    return false;
 }
 
 function playerMutationCb(mutations) {
+    if (state.observedPlayer && !state.observedPlayer.isConnected) {
+        // A replacement root is outside the old subtree. Rebind observation
+        // as well as reinjecting the buttons.
+        syncButtonRuntime();
+        return;
+    }
     if (mutations.some(mutationNeedsReinject)) debouncedTryInject();
 }
 
+function onVideoMetadata(event) {
+    // Recover after a slow start, including when both retry windows expired.
+    if (state.navigationInitTimeout !== null || injectionDisabled()) return;
+    const video = event.target;
+    if (!video.matches?.(cfg.sel.video) || isInPreviewPlayer(video)) return;
+    if (video === observedVideo && state.observedPlayer?.isConnected) return;
+    syncButtonRuntime();
+}
+
 function observePlayer(attempt = 0) {
+    clearTimeout(state.observerInitTimeout);
     state.observerInitTimeout = null;
     state.playerObserver?.disconnect(); state.playerObserver = null;
     if (!state.settings.extensionEnabled || !state.settings.buttonSkipEnabled || !isWatchPage()) return;
     const mp = getMoviePlayer();
+    state.observedPlayer = mp;
     if (!mp) {
         state.observerAttempts = attempt + 1;
         if (state.observerAttempts >= cfg.observerRetry.maxAttempts) return;
@@ -1272,16 +1270,17 @@ function observePlayer(attempt = 0) {
     state.observerAttempts = 0;
     state.playerObserver = new MutationObserver(playerMutationCb);
     state.playerObserver.observe(mp, { childList: true, subtree: true });
+    if (mp.parentElement) state.playerObserver.observe(mp.parentElement, { childList: true });
 }
 
 // ─── Navigation ───────────────────────────────────────────────────────────────
 
 function onNavigation() {
     const url = document.URL;
-    const buttonsReady = !state.settings.buttonSkipEnabled
-        || (document.querySelector(`.${cfg.cls.fwdBtn}`) && document.querySelector(`.${cfg.cls.rwdBtn}`));
-    if (url === state.lastUrl && (!isWatchPage() || buttonsReady)) return;
+    const sameVideo = sameWatchVideo(state.lastUrl);
     state.lastUrl = url;
+    if (sameVideo && (!isWatchPage() || !state.settings.buttonSkipEnabled
+        || PlayerUI._isPlaced(state.settings.buttonPosition))) return;
     handleNavigation();
 }
 
@@ -1290,15 +1289,14 @@ const debouncedNav = debounce(onNavigation, cfg.debounce.navigation);
 function resetNavigationState() {
     stopKeySeek();
     PlayerUI.stopHold(true);
-    state.playerObserver?.disconnect(); state.playerObserver = null;
-    state.cachedMoviePlayer = null; state.retryAttempts = 0; state.observerAttempts = 0;
-    teardownVideoSrcObserver();
-    state.waitGeneration++;
-    if (state.retryTimer !== null) { clearTimeout(state.retryTimer); state.retryTimer = null; }
-    clearTimeout(state.observerInitTimeout); state.observerInitTimeout = null;
-    clearTimeout(state.navigationInitTimeout); state.navigationInitTimeout = null;
+    SkipIndicator.remove();
+    stopButtonObservation();
+    state.cachedMoviePlayer = null;
+    clearTimeout(state.navigationInitTimeout);
+    state.navigationInitTimeout = null;
     VideoWatcher.release();
-    state.isBuffering = false; _intendedTime = null; _lastPBUpdate = 0;
+    _intendedTime = null;
+    _lastPBUpdate = 0;
 }
 
 function syncKeyboardAttachment() {
@@ -1314,14 +1312,15 @@ function scheduledNavigationIsStale() {
     return [state.settings.extensionEnabled, document.URL === state.lastUrl, isWatchPage()].includes(false);
 }
 
-function refreshVideoBufferState() {
-    const v = VideoWatcher.get();
-    if (v) state.isBuffering = !v.paused && v.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
-}
-
 function stopButtonObservation() {
+    state.waitGeneration++;
+    clearRetryTimer();
+    resetRetryState();
+    debouncedTryInject.cancel();
+    teardownVideoSrcObserver();
     state.playerObserver?.disconnect();
     state.playerObserver = null;
+    state.observedPlayer = null;
     clearTimeout(state.observerInitTimeout);
     state.observerInitTimeout = null;
     state.observerAttempts = 0;
@@ -1340,7 +1339,7 @@ function syncButtonRuntime() {
 function finishNavigationInit() {
     state.navigationInitTimeout = null;
     if (scheduledNavigationIsStale()) { PlayerUI.remove(); return; }
-    refreshVideoBufferState();
+    VideoWatcher.get();
     syncButtonRuntime();
 }
 
@@ -1359,28 +1358,22 @@ function handleNavigation() {
 
 function cleanup() {
     state.settingsReadGeneration++;
-    PlayerUI.remove(); VideoWatcher.release(); teardownVideoSrcObserver(); KeyHandler.detach(); SkipIndicator.remove();
-    clearTimeout(state.observerInitTimeout); state.observerInitTimeout = null;
-    clearTimeout(state.navigationInitTimeout); state.navigationInitTimeout = null;
-    clearTimeout(state.holdTimeout); clearTimeout(state.btnHoldTimeout);
-    clearTimeout(state.btnHoldSuppressTimer); state.btnHoldSuppressTimer = null;
-    clearInterval(state.seekInterval); clearInterval(state.btnHoldInterval);
-    if (state.retryTimer !== null) { clearTimeout(state.retryTimer); state.retryTimer = null; }
-    state.waitGeneration++;
+    clearTimeout(state.settingsRetryTimer);
+    state.settingsRetryTimer = null;
+    resetNavigationState();
+    PlayerUI.remove();
+    KeyHandler.detach();
+    document.removeEventListener('visibilitychange', onKeyVisibility);
+    document.removeEventListener('loadedmetadata', onVideoMetadata, true);
     document.removeEventListener('fullscreenchange',    debouncedFullscreen);
     window.removeEventListener('resize',               debouncedResize);
     window.removeEventListener('yt-navigate-finish',   debouncedNav);
     window.removeEventListener('yt-page-data-updated', debouncedNav);
     window.removeEventListener('popstate',             debouncedNav);
-    debouncedNav.cancel(); debouncedTryInject.cancel(); debouncedFullscreen.cancel(); debouncedResize.cancel();
-    state.navObserver?.disconnect(); state.playerObserver?.disconnect();
-    state.navObserver = state.playerObserver = null;
-    state.retryAttempts = 0; state.observerAttempts = 0; state.retryTimer = null; state.observerInitTimeout = null;
-    state.isBuffering = false; state.activeSeekKey = null;
-    state.btnIsHolding = false; state.btnHoldActiveBtn = null; state.btnHoldDidSeek = false;
-    state.btnHoldSuppressBtn = null;
-    state.cachedMoviePlayer = null; state.lastUrl = '';
-    _lastPBUpdate = 0; _intendedTime = null;
+    debouncedNav.cancel(); debouncedFullscreen.cancel(); debouncedResize.cancel();
+    state.navObserver?.disconnect();
+    state.navObserver = null;
+    state.lastUrl = '';
     Stats.flushNow();
 }
 
@@ -1392,6 +1385,8 @@ const debouncedResize     = debounce(() => { if (state.settings.extensionEnabled
 // ─── Initialize ───────────────────────────────────────────────────────────────
 
 function attachLifecycleListeners() {
+    document.addEventListener('visibilitychange', onKeyVisibility);
+    document.addEventListener('loadedmetadata', onVideoMetadata, true);
     document.addEventListener('fullscreenchange',    debouncedFullscreen);
     window.addEventListener('resize',               debouncedResize);
     window.addEventListener('yt-navigate-finish',   debouncedNav);
@@ -1404,23 +1399,27 @@ function observeTitleNavigation() {
     state.navObserver.observe(document.querySelector('title') ?? document.head, { childList: true, characterData: true, subtree: true });
 }
 
-async function init() {
+function init() {
     cleanup();
+    return refreshSettings();
+}
+
+async function refreshSettings(attempt = 0) {
+    clearTimeout(state.settingsRetryTimer);
+    state.settingsRetryTimer = null;
     const readGeneration = ++state.settingsReadGeneration;
     try {
-        const synced = await chrome.storage.sync.get(CONTENT_SETTING_KEYS);
-        if (readGeneration !== state.settingsReadGeneration) return;
-        state.settings = normalizeContentSettings(synced);
-        if (!state.settings.extensionEnabled) return;
-        state.lastUrl = document.URL;
-        syncKeyboardAttachment();
-        attachLifecycleListeners();
-        observeTitleNavigation();
-        handleNavigation();
+        const settings = await reloadSettingsFromStorage();
+        if (readGeneration === state.settingsReadGeneration) applyStorageSettings(settings);
     } catch (e) {
         if (readGeneration !== state.settingsReadGeneration) return;
-        logError('init', e);
-        cleanup();
+        // Keep a working configuration during a transient storage failure.
+        // On startup, do not enable defaults before the user's settings arrive.
+        if (attempt < 2 && chrome.runtime?.id) {
+            state.settingsRetryTimer = setTimeout(() => refreshSettings(attempt + 1), 500 * (attempt + 1));
+        } else {
+            logError('load settings', e);
+        }
     }
 }
 
@@ -1437,24 +1436,21 @@ function forceInjectButtons(respond) {
 }
 
 function buttonSettingsChanged(old, current) {
-    const watchedKeys = ['buttonSkipEnabled', 'buttonPosition', 'forwardSkipTime', 'backwardSkipTime','extraButtonsEnabled', 'extraForwardSkipTime', 'extraBackwardSkipTime',];
+    const watchedKeys = ['buttonSkipEnabled', 'buttonPosition', 'forwardSkipTime', 'backwardSkipTime',
+        'extraButtonsEnabled', 'extraForwardSkipTime', 'extraBackwardSkipTime'];
     return watchedKeys.some(key => old[key] !== current[key]);
-}
-
-function settingsWereDisabled(old) {
-    return !state.settings.extensionEnabled && old.extensionEnabled;
-}
-
-function settingsWereEnabled(old) {
-    return state.settings.extensionEnabled && !old.extensionEnabled;
 }
 
 function applyLiveSettings(old) {
     const keyboardChanged = ['keyboardShortcutsEnabled', 'keyboardForwardKey', 'keyboardBackwardKey',
         'keyboardForward', 'keyboardBackward', 'seekInterval']
         .some(key => old[key] !== state.settings[key]);
-    if (keyboardChanged) stopKeySeek();
-    if (old.seekInterval !== state.settings.seekInterval) PlayerUI.stopHold(true);
+    if (keyboardChanged) {
+        cancelSeekFeedback();
+        stopKeySeek();
+        SkipIndicator.remove();
+    }
+    if (old.seekInterval !== state.settings.seekInterval) PlayerUI.stopHold();
     syncKeyboardAttachment();
     if (!isWatchPage()) { PlayerUI.remove(); return; }
     if (buttonSettingsChanged(old, state.settings)) { PlayerUI.remove(); syncButtonRuntime(); }
@@ -1492,21 +1488,26 @@ async function reloadSettingsFromStorage() {
 function applyStorageSettings(newSettings) {
     const old = state.settings;
     state.settings = newSettings;
-    if (settingsWereDisabled(old)) { cleanup(); return; }
-    if (settingsWereEnabled(old)) { init(); return; }
-    if (newSettings.extensionEnabled) applyLiveSettings(old);
+    if (!newSettings.extensionEnabled) {
+        if (old.extensionEnabled) cleanup();
+        return;
+    }
+    // A sync change can supersede the initial async read. Whichever read wins
+    // must install lifecycle listeners before handling incremental updates.
+    if (!state.navObserver) {
+        if (document.readyState === 'loading') return;
+        state.lastUrl = document.URL;
+        attachLifecycleListeners();
+        observeTitleNavigation();
+        handleNavigation();
+        return;
+    }
+    applyLiveSettings(old);
 }
 
 function onStorageChanged(changes, area) {
     if (area !== 'sync' || !hasLiveSettingChange(changes)) return;
-    const readGeneration = ++state.settingsReadGeneration;
-    reloadSettingsFromStorage()
-        .then(newSettings => {
-            if (readGeneration === state.settingsReadGeneration) applyStorageSettings(newSettings);
-        })
-        .catch(e => {
-            if (readGeneration === state.settingsReadGeneration) logError('storage.onChanged', e);
-        });
+    void refreshSettings();
 }
 
 chrome.storage.onChanged.addListener(onStorageChanged);
@@ -1518,6 +1519,7 @@ else init();
 
 window.addEventListener('pagehide', event => {
     Stats.flushNow();
+    cancelSeekFeedback();
     stopKeySeek();
     PlayerUI.stopHold(true);
     if (!event.persisted) cleanup();

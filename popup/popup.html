@@ -245,54 +245,6 @@
                         </div>
                    </div>
                  </div>
-                 <div class="popup-toggle-row sub-toggle">
-                        <label for="extraButtonsToggle" class="toggle-label" id="extraButtonsStatusLabel" aria-live="polite">
-                            <svg class="feather"><use href="#icon-toggle-left"></use></svg>
-                            <span> Extra Buttons Disabled</span>
-                        </label>
-                        <label class="toggle-switch">
-                            <input type="checkbox" id="extraButtonsToggle" data-toast-message="Extra Buttons" aria-labelledby="extraButtonsStatusLabel">
-                            <span class="slider"></span>
-                        </label>
-                    </div>
-                    <div id="extraButtonsControls" class="is-hidden">
-                        <div class="input-row">
-                            <div class="input-main-row">
-                                <label for="extraForwardSkipTime" class="input-label">
-                                    <svg class="feather"><use href="#icon-fast-forward"></use></svg>Extra Fwd:
-                                </label>
-                                <div class="input-controls-wrapper">
-                                    <div class="input-group">
-                                        <div class="custom-spinner-container">
-                                            <input type="number" id="extraForwardSkipTime" class="custom-spinner-input skip-time-input" value="30" min="1" max="99">
-                                            <div class="custom-spinner-buttons">
-                                                <button type="button" class="spinner-btn-up">▲</button>
-                                                <button type="button" class="spinner-btn-down">▼</button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="input-row">
-                            <div class="input-main-row">
-                                <label for="extraBackwardSkipTime" class="input-label">
-                                    <svg class="feather"><use href="#icon-rewind"></use></svg>Extra Bwd:
-                                </label>
-                                <div class="input-controls-wrapper">
-                                    <div class="input-group">
-                                        <div class="custom-spinner-container">
-                                            <input type="number" id="extraBackwardSkipTime" class="custom-spinner-input skip-time-input" value="30" min="1" max="99">
-                                            <div class="custom-spinner-buttons">
-                                                <button type="button" class="spinner-btn-up">▲</button>
-                                                <button type="button" class="spinner-btn-down">▼</button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
                  <div class="popup-toggle-row">
                      <label for="buttonEnableToggle" class="toggle-label" id="buttonStatusLabel" aria-live="polite">
                          <svg class="feather"><use href="#icon-toggle-right"></use></svg>
@@ -552,6 +504,39 @@
                         <div id="moreTimingSettings" class="more-settings-panel" aria-hidden="true" inert>
                             <div class="panel-content-wrapper">
                                 <div class="popup-toggle-row sub-toggle">
+                                    <label for="extraButtonsToggle" class="toggle-label" id="extraButtonsStatusLabel" aria-live="polite">
+                                        <svg class="feather"><use href="#icon-toggle-left"></use></svg>
+                                        <span> Extra Buttons Disabled</span>
+                                    </label>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="extraButtonsToggle" data-toast-message="Extra Buttons" aria-labelledby="extraButtonsStatusLabel" aria-controls="extraButtonsControls" aria-describedby="extraButtonsDescription">
+                                        <span class="slider"></span>
+                                    </label>
+                                </div>
+                                <p class="description" id="extraButtonsDescription">Add two more skip buttons to the player bar.</p>
+                                <div id="extraButtonsControls" class="is-hidden">
+                                    <div class="ff-setting-group">
+                                        <label for="extraForwardSkipTime">Extra Forward (seconds)</label>
+                                        <div class="custom-spinner-container wide">
+                                            <input type="number" id="extraForwardSkipTime" class="custom-spinner-input skip-time-input" value="30" min="1" max="99">
+                                            <div class="custom-spinner-buttons">
+                                                <button type="button" class="spinner-btn-up">▲</button>
+                                                <button type="button" class="spinner-btn-down">▼</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="ff-setting-group">
+                                        <label for="extraBackwardSkipTime">Extra Rewind (seconds)</label>
+                                        <div class="custom-spinner-container wide">
+                                            <input type="number" id="extraBackwardSkipTime" class="custom-spinner-input skip-time-input" value="30" min="1" max="99">
+                                            <div class="custom-spinner-buttons">
+                                                <button type="button" class="spinner-btn-up">▲</button>
+                                                <button type="button" class="spinner-btn-down">▼</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="popup-toggle-row sub-toggle">
                                      <label for="ignoreBufferingToggle" class="toggle-label" id="ignoreBufferingStatusLabel" aria-live="polite">
                                          <svg class="feather"><use href="#icon-toggle-left"></use></svg>
                                          <span> Buffering Protection Enabled</span>
@@ -572,7 +557,7 @@
                                         </div>
                                     </div>
                                 </div>
-                                <p class="description">How often a repeated skip triggers while holding a key. Lower = faster stepping.</p>
+                                <p class="description">How often a skip repeats while holding a key or button. Lower = faster stepping.</p>
                                 <div class="ff-setting-group">
                                     <label for="progressBarUpdateDelay">Progress Bar Update Delay (ms):</label>
                                     <div class="custom-spinner-container wide">
@@ -652,7 +637,7 @@
                 <p class="creator-text">
                     Made with <button type="button" id="love-heart" class="heart-button" aria-label="Celebrate"><svg class="feather heart-icon" aria-hidden="true"><use href="#icon-heart"></use></svg></button> by Laskco
                 </p>
-                <span class="version-text" id="versionText">v5.0.4</span>
+                <span class="version-text" id="versionText">v5.1.0</span>
             </footer>
         </div>
     </div>

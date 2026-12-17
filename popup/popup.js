@@ -61,10 +61,11 @@ const DEMO_SETTINGS = {
 
 const BOOLEAN_SETTING_KEYS = [
     'extensionEnabled', 'buttonSkipEnabled', 'keyboardShortcutsEnabled',
-    'ignoreBufferingProtection', '_uiAdvancedOpen','extraButtonsEnabled',
+    'ignoreBufferingProtection', '_uiAdvancedOpen', 'extraButtonsEnabled',
 ];
 const SKIP_TIME_KEYS = [
-    'forwardSkipTime', 'backwardSkipTime', 'keyboardForward', 'keyboardBackward', 'extraForwardSkipTime', 'extraBackwardSkipTime',
+    'forwardSkipTime', 'backwardSkipTime', 'keyboardForward', 'keyboardBackward',
+    'extraForwardSkipTime', 'extraBackwardSkipTime',
     ...['btnFwd', 'btnBwd', 'kbdFwd', 'kbdBwd']
         .flatMap(prefix => [1, 2, 3, 4].map(index => `${prefix}Preset${index}Value`)),
 ];
@@ -105,7 +106,7 @@ function normalizePopupSettings(raw = {}) {
 }
 
 function boundedInteger(value, fallback, min, max) {
-    const number = Number(value);
+    const number = Number(value ?? fallback);
     if (!Number.isFinite(number)) return fallback;
     return Math.max(min, Math.min(max, Math.round(number)));
 }
@@ -245,13 +246,12 @@ function requestButtonReinject(tab) {
 // ─── Number utilities ─────────────────────────────────────────────────────────
 
 function clamp(value, min = 1, max = 99) {
-    const n = parseInt(value, 10);
-    return Number.isNaN(n) ? min : Math.max(min, Math.min(max, n));
+    return boundedInteger(value, min, min, max);
 }
 
-function enforceInput(input, min = 1, max = 99) {
-    const val = clamp(input.value, min, max);
-    input.value = val;
+function enforceInput(input, min = 1, max = 99, key = input.id) {
+    const val = clamp(input.value === '' ? settings[key] : input.value, min, max);
+    if (input.value !== String(val)) input.value = val;
     return val;
 }
 
@@ -309,7 +309,6 @@ function initSpinner(container) {
     const down  = container.querySelector('.spinner-btn-down');
     if (!input || !up || !down) return;
 
-    let repeatTimer = null, repeatInterval = null, repeating = false;
     const label = spinnerAccessibleLabel(input);
     up.setAttribute('aria-label', `Increase ${label}`);
     down.setAttribute('aria-label', `Decrease ${label}`);
@@ -321,27 +320,28 @@ function initSpinner(container) {
     const startRepeat = (event, dir) => {
         if (event.button !== 0 || !event.isPrimary) return;
         event.preventDefault();
-        stopRepeat(false);
-        repeating = true;
+        // Only an active spinner needs global release listeners.
+        const controller = new AbortController();
+        const options = { capture: true, signal: controller.signal };
+        let repeatInterval = null;
         step(dir);
-        repeatTimer = setTimeout(() => {
+        const repeatTimer = setTimeout(() => {
             repeatInterval = setInterval(() => step(dir), 100);
         }, 500);
-    };
-    const stopRepeat = (fire) => {
-        if (!repeating) return;
-        clearTimeout(repeatTimer);
-        clearInterval(repeatInterval);
-        repeatTimer = repeatInterval = null;
-        repeating = false;
-        if (fire) input.dispatchEvent(new Event('change', { bubbles: true }));
+        const finish = release => {
+            if (release.type !== 'blur' && release.pointerId !== event.pointerId) return;
+            controller.abort();
+            clearTimeout(repeatTimer);
+            clearInterval(repeatInterval);
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        window.addEventListener('pointerup', finish, options);
+        window.addEventListener('pointercancel', finish, options);
+        window.addEventListener('blur', finish, { signal: controller.signal });
     };
 
     up.addEventListener('pointerdown', event => startRepeat(event, 'up'));
     down.addEventListener('pointerdown', event => startRepeat(event, 'down'));
-    window.addEventListener('pointerup', () => stopRepeat(true));
-    window.addEventListener('pointercancel', () => stopRepeat(false));
-    window.addEventListener('blur', () => stopRepeat(false));
     [up, down].forEach((button, index) => {
         button.addEventListener('click', event => {
             if (event.detail !== 0) return;
@@ -401,7 +401,7 @@ function collectToggleElements() {
         enableToggle: $('enableToggle'),
         btnToggle:    $('buttonEnableToggle'),
         kbdToggle:    $('keyboardEnableToggle'),
-        bufToggle: $('ignoreBufferingToggle'),
+        bufToggle:    $('ignoreBufferingToggle'),
         extraBtnToggle:      $('extraButtonsToggle'),
         extraBtnStatusLabel: $('extraButtonsStatusLabel'),
         extraBtnControls:    $('extraButtonsControls'),
@@ -522,7 +522,7 @@ function collectElements() {
             if (!ctx) return;
             row.querySelectorAll('.preset-editor .custom-spinner-input').forEach(input => {
                 const key = `${ctx}Preset${parseInt(input.dataset.presetIndex) + 1}Value`;
-                s[key] = enforceInput(input);
+                s[key] = enforceInput(input, 1, 99, key);
             });
         });
 
@@ -617,6 +617,11 @@ function collectElements() {
         updateToggleLabel(el.bufStatusLabel, el.bufToggle?.checked, 'Buffering Protection');
         updateToggleLabel(el.extraBtnStatusLabel, extraOn, 'Extra Buttons');
         el.extraBtnControls?.classList.toggle('is-hidden', !extraOn);
+        el.extraBtnToggle.disabled = !el.btnToggle.checked;
+        setRegionDisabled(el.extraBtnControls, !el.btnToggle.checked);
+        setText($('extraButtonsDescription'), el.btnToggle.checked
+            ? 'Add two more skip buttons to the player bar.'
+            : 'Enable Button Skip Times on the main panel to use extra buttons.');
     }
 
     function cardDisabled(extensionEnabled, toggle) {
@@ -845,10 +850,9 @@ function collectElements() {
 
     // ── Event wiring ──────────────────────────────────────────────────────────
 
-    function toggleToastMessage(target, sourceToggle) {
+    function toggleToastMessage(target) {
         const label = target.dataset.toastMessage;
         if (!label) return '';
-        if (sourceToggle === el.bufToggle) return `Buffering Protection ${toggleStateText(target)}`;
         return `${label} ${toggleStateText(target)}`;
     }
 
@@ -870,7 +874,7 @@ function collectElements() {
 
     function handleCoreToggle(e) {
         renderStatus();
-        save({}, toggleToastMessage(e.target, e.currentTarget));
+        save({}, toggleToastMessage(e.target));
         closeDisabledEditors(e.target);
     }
 
@@ -945,10 +949,21 @@ function collectElements() {
     }
 
     function setupInputListeners() {
-        $$('.skip-time-input').forEach(input => input.addEventListener('change', () => save()));
-        [el.seekInterval, el.progressDelay, el.navDelay].forEach(input => {
-            input?.addEventListener('change', () => save());
+        // Popup dismissal can skip the final change/blur event. Flush a
+        // pending edit without writing to sync on every keystroke or spin.
+        let pending = false;
+        const commit = () => {
+            pending = false;
+            void save();
+        };
+        const finish = () => { if (pending) commit(); };
+        const inputs = [...$$('.skip-time-input'), el.seekInterval, el.progressDelay, el.navDelay];
+        inputs.forEach(input => {
+            input.addEventListener('input', () => { pending = true; });
+            input.addEventListener('change', commit);
         });
+        document.addEventListener('visibilitychange', () => { if (document.hidden) finish(); });
+        window.addEventListener('pagehide', finish);
     }
 
     function setupPositionListeners() {

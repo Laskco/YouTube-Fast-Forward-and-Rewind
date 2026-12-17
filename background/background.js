@@ -108,8 +108,14 @@ function readAuthoritativeSettings(synced, local) {
     }));
 }
 
-function selectKeys(source, keys) {
-    return Object.fromEntries(keys.map(key => [key, source[key]]));
+async function writeChanges(area, stored, validated, keys) {
+    const changed = keys.filter(key => !Object.is(stored[key], validated[key]));
+    if (changed.length) await area.set(Object.fromEntries(changed.map(key => [key, validated[key]])));
+}
+
+async function removeLegacy(area, stored, keys) {
+    const obsolete = keys.filter(key => Object.hasOwn(stored, key));
+    if (obsolete.length) await area.remove(obsolete);
 }
 
 async function initSettings(reason) {
@@ -125,12 +131,12 @@ async function initSettings(reason) {
         // Write the authoritative copy first. Only after both writes succeed do
         // we remove legacy keys from the wrong storage area.
         await Promise.all([
-            chrome.storage.sync.set(selectKeys(validated, SYNC_KEY_LIST)),
-            chrome.storage.local.set(selectKeys(validated, LOCAL_KEY_LIST)),
+            writeChanges(chrome.storage.sync, synced, validated, SYNC_KEY_LIST),
+            writeChanges(chrome.storage.local, local, validated, LOCAL_KEY_LIST),
         ]);
         await Promise.all([
-            chrome.storage.sync.remove([...LOCAL_KEY_LIST, ...DEPRECATED_KEYS]),
-            chrome.storage.local.remove([...SYNC_KEY_LIST, ...DEPRECATED_KEYS]),
+            removeLegacy(chrome.storage.sync, synced, [...LOCAL_KEY_LIST, ...DEPRECATED_KEYS]),
+            removeLegacy(chrome.storage.local, local, [...SYNC_KEY_LIST, ...DEPRECATED_KEYS]),
         ]);
         console.info(`[FFRW] Settings initialized (${reason})`);
     } catch (error) {
@@ -149,7 +155,9 @@ async function openChangelog() {
 }
 
 async function onInstalled({ reason }) {
-    if (reason === 'install' || reason === 'update') await initSettings(reason);
+    // Migration writes local counters too. Keep it in the same queue as seeks
+    // so a late install/update write cannot replace a newly recorded batch.
+    if (reason === 'install' || reason === 'update') await queueStatsWork(() => initSettings(reason));
     if (reason === 'install') await openChangelog();
 }
 
@@ -231,13 +239,22 @@ async function flushPendingTabStats() {
         throw error;
     }
 
-    const results = await Promise.allSettled(
-        tabs
-            .filter(tab => Number.isInteger(tab.id))
-            .map(tab => chrome.tabs.sendMessage(tab.id, { action: 'flushPendingStats' })),
-    );
-    const failedFlush = results.find(tabStatsFlushFailed);
-    if (failedFlush) throw new Error(tabStatsFlushError(failedFlush));
+    // A suspended tab may not answer until much later. Never let a late
+    // response trigger a reset after the user has resumed watching.
+    let timeout;
+    try {
+        const replies = Promise.allSettled(tabs
+            .filter(tab => Number.isInteger(tab.id) && !tab.discarded)
+            .map(tab => chrome.tabs.sendMessage(tab.id, { action: 'flushPendingStats' })));
+        const deadline = new Promise((_, reject) => {
+            timeout = setTimeout(() => reject(new Error('Timed out saving pending skips')), 5000);
+        });
+        const results = await Promise.race([replies, deadline]);
+        const failedFlush = results.find(tabStatsFlushFailed);
+        if (failedFlush) throw new Error(tabStatsFlushError(failedFlush));
+    } finally {
+        clearTimeout(timeout);
+    }
 }
 
 function serializeError(error) {
@@ -279,7 +296,8 @@ async function readRecentErrors() {
 }
 
 function handleRecentErrors(_message, _sender, respond) {
-    readRecentErrors().then(
+    // Reading can also write back a cleaned log.
+    queueErrorWork(readRecentErrors).then(
         errors => respond({ ok: true, errors }),
         error => respond({ ok: false, error: serializeError(error), errors: [] }),
     );
@@ -309,10 +327,14 @@ async function appendRecentError(entry) {
     await chrome.storage.local.set({ recentErrors: errors });
 }
 
-function queueRecentError(entry) {
-    const next = errorWriteQueue.then(() => appendRecentError(entry), () => appendRecentError(entry));
+function queueErrorWork(work) {
+    const next = errorWriteQueue.then(work, work);
     errorWriteQueue = next.catch(() => {});
     return next;
+}
+
+function queueRecentError(entry) {
+    return queueErrorWork(() => appendRecentError(entry));
 }
 
 function handleLogError(message, _sender, respond) {
@@ -337,8 +359,10 @@ const MESSAGE_HANDLERS = {
 };
 
 function onRuntimeMessage(message, sender, respond) {
-    if (!message || typeof message !== 'object') return handleUnknownAction(message, sender, respond);
-    return (MESSAGE_HANDLERS[message.action] ?? handleUnknownAction)(message, sender, respond);
+    if (typeof message?.action !== 'string' || !Object.hasOwn(MESSAGE_HANDLERS, message.action)) {
+        return handleUnknownAction(message, sender, respond);
+    }
+    return MESSAGE_HANDLERS[message.action](message, sender, respond);
 }
 
 chrome.runtime.onMessage.addListener(onRuntimeMessage);

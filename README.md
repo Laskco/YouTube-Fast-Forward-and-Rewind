@@ -30,6 +30,7 @@
 ## Key Features
 
 - **Custom skip controls:** Choose independent forward and rewind times for player buttons and keyboard shortcuts.
+- **Optional extra buttons:** Open **Advanced Settings → View Settings → Extra Buttons** to add smaller straight-arrow icons on either side of the regular pair. Each direction defaults to 30 seconds and accepts 1–99 seconds. The extra pair is off by default.
 - **Quick presets:** Configure four reusable presets for every button and keyboard direction.
 - **Press and hold:** Hold a player button or keyboard shortcut for continuous seeking with adjustable timing.
 - **Accessible player integration:** Native buttons include keyboard activation, visible focus states, labels, and reduced-motion support.
@@ -107,6 +108,16 @@ Individual commands are also available:
 ```sh
 npm run lint
 npm run test
+```
+
+### Browser checks
+
+Both checks run in muted, temporary Playwright Chromium profiles. The player check uses a local fixture and exercises popup edits, keyboard shortcuts, focus, navigation and video replacement. The fullscreen check opens a public YouTube video and verifies the displayed time, frame timestamps, animation restarts and skip counts while paused and playing. Sign-in prompts, ads or network restrictions can prevent the live check from running.
+
+```sh
+npx playwright install chromium
+npm run test:player
+npm run test:fullscreen
 ```
 
 ### Test the unpacked builds

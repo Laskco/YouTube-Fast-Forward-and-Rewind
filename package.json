@@ -1,6 +1,6 @@
 {
   "name": "youtube-fast-forward-and-rewind",
-  "version": "5.0.4",
+  "version": "5.1.0",
   "private": true,
   "type": "module",
   "description": "Quality tooling and browser-specific builds for the YouTube Fast Forward & Rewind extension.",
@@ -15,15 +15,23 @@
     "lint:security": "node ./node_modules/fallow/bin/fallow security",
     "lint:webext": "node scripts/lint-webext.mjs",
     "test": "npm run build --silent && npm run test:unit",
+    "test:fullscreen": "npm run build --silent && node scripts/check-fullscreen.mjs",
+    "test:player": "npm run build --silent && node scripts/check-player.mjs",
     "test:unit": "node --test",
     "check": "npm run lint && npm run test:unit"
   },
   "devDependencies": {
-    "addons-linter": "10.9.0",
-    "eslint": "10.7.0",
-    "fallow": "3.6.0",
+    "addons-linter": "10.18.0",
+    "eslint": "10.17.0",
+    "fallow": "3.58.0",
     "html-validate": "11.5.6",
+    "playwright": "1.66.0",
     "stylelint": "17.14.0"
+  },
+  "overrides": {
+    "addons-linter": {
+      "css-what": "8.1.0"
+    }
   },
   "engines": {
     "node": ">=22"

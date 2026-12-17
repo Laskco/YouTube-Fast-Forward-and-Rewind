@@ -2,6 +2,10 @@
     margin-left: -1px;
 }
 
+:is(.extraFfBtnFfrw, .extraRwBtnFfrw, .ffBtnFfrw, .rwBtnFfrw) svg .hidden {
+    display: none;
+}
+
 /* Match YouTube's native controls while they are visually hidden. */
 #movie_player.ytp-autohide .extraFfBtnFfrw,
 #movie_player.ytp-autohide .extraRwBtnFfrw,

@@ -372,12 +372,6 @@ body.popup-body::-webkit-scrollbar-thumb {
     margin-top: 6px;
 }
 
-#extraButtonsControls:not(.is-hidden) {
-    display: flex;
-    flex-direction: column;
-    gap: 11px;
-}
-
 /* ─── Card: Action Timing ────────────────────────────────────────────────── */
 
 #action-timing-card {
@@ -1158,12 +1152,21 @@ body.popup-body::-webkit-scrollbar-thumb {
     border-top: 1px solid var(--border-color);
 }
 
+#extraButtonsControls:not(.is-hidden),
 .panel-content-wrapper {
-    overflow: hidden;
-    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 11px;
+}
+
+.panel-content-wrapper {
+    overflow: hidden;
+    min-height: 0;
+}
+
+#extraButtonsControls[inert],
+.toggle-switch:has(#extraButtonsToggle:disabled) {
+    opacity: 0.5;
 }
 
 /* ─── Warning Banner ─────────────────────────────────────────────────────── */

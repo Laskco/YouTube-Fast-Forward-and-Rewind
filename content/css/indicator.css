@@ -25,6 +25,14 @@
   pointer-events: none;
 }
 
+/* Avoid sampling the fullscreen video behind the animated indicator. */
+:fullscreen #yt-ffrw-skip-indicator,
+.ytp-fullscreen #yt-ffrw-skip-indicator {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-color: rgba(20, 20, 20, 0.68);
+}
+
 #yt-ffrw-skip-indicator.position-left {
   left: 6%;
 }
@@ -88,6 +96,17 @@
   }
 }
 
+/* The staggered entrance finishes normally. Only the stroke brightness
+   changes during rapid taps, so the arrow positions never jump. */
+@keyframes ffrw-sweep {
+  0%, 100% {
+    stroke-opacity: 1;
+  }
+  50% {
+    stroke-opacity: 0.38;
+  }
+}
+
 @keyframes hold-pulse-forward {
   0%, 100% {
     transform: translateX(-2px);
@@ -114,11 +133,25 @@
   transform: scaleX(-1);
 }
 
-#yt-ffrw-skip-indicator.anim-forward .yt-ffrw-arrow-chevron {
-  animation: press-forward 0.3s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+#yt-ffrw-skip-indicator.anim-forward {
+  --ffrw-press: press-forward;
 }
-#yt-ffrw-skip-indicator.anim-backward .yt-ffrw-arrow-chevron {
-  animation: press-backward 0.3s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+
+#yt-ffrw-skip-indicator.anim-backward {
+  --ffrw-press: press-backward;
+}
+
+#yt-ffrw-skip-indicator:is(.anim-forward, .anim-backward) .yt-ffrw-arrow-chevron {
+  animation: var(--ffrw-press) 0.3s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+}
+
+#yt-ffrw-skip-indicator.rapid-tap .yt-ffrw-arrow-chevron {
+  animation: var(--ffrw-press) 0.3s cubic-bezier(0.25, 0.8, 0.25, 1) forwards,
+    ffrw-sweep 540ms ease-in-out infinite;
+}
+
+#yt-ffrw-skip-indicator.rapid-tap:not(.visible) .yt-ffrw-arrow-chevron {
+  animation-play-state: paused;
 }
 
 #yt-ffrw-skip-indicator.holding.anim-forward .yt-ffrw-arrow-chevron {
@@ -129,10 +162,10 @@
 }
 
 #yt-ffrw-skip-indicator .yt-ffrw-arrow-chevron:nth-child(2) {
-  animation-delay: 0.08s;
+  animation-delay: 80ms, 120ms;
 }
 #yt-ffrw-skip-indicator .yt-ffrw-arrow-chevron:nth-child(3) {
-  animation-delay: 0.16s;
+  animation-delay: 160ms, 240ms;
 }
 
 #yt-ffrw-skip-indicator.holding {
@@ -141,6 +174,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  #yt-ffrw-skip-indicator .yt-ffrw-arrow-chevron {
+    opacity: 1;
+  }
+
   #yt-ffrw-skip-indicator,
   #yt-ffrw-skip-indicator .yt-ffrw-arrow-chevron {
     animation: none !important;
