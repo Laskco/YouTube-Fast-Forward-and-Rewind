@@ -44,7 +44,9 @@ const cfg = deepFreeze({
     },
     cls: {
         fwdBtn:    'ffBtnFfrw',
-        rwdBtn:    'rwBtnFfrw',
+        rwdBtn: 'rwBtnFfrw',
+        extraFwdBtn: 'extraFfBtnFfrw',
+        extraRwdBtn: 'extraRwBtnFfrw',
         container: 'buttonsContainer',
         adClass:   'ad-showing',
     },
@@ -69,6 +71,9 @@ const CONTENT_DEFAULTS = Object.freeze({
     keyboardShortcutsEnabled: true,
     forwardSkipTime: 10,
     backwardSkipTime: 10,
+    extraButtonsEnabled: false,
+    extraForwardSkipTime: 30,
+    extraBackwardSkipTime: 30,
     keyboardForward: 5,
     keyboardBackward: 5,
     keyboardForwardKey: 'ArrowRight',
@@ -80,7 +85,7 @@ const CONTENT_DEFAULTS = Object.freeze({
     buttonPosition: 'left',
 });
 const CONTENT_SETTING_KEYS = Object.keys(CONTENT_DEFAULTS);
-const EXTENSION_BUTTON_QUERY = `.${cfg.cls.fwdBtn},.${cfg.cls.rwdBtn}`;
+const EXTENSION_BUTTON_QUERY = `.${cfg.cls.fwdBtn},.${cfg.cls.rwdBtn},.${cfg.cls.extraFwdBtn},.${cfg.cls.extraRwdBtn}`;
 const OWNED_CONTAINER_ATTRIBUTE = 'data-ffrw-controls';
 
 function boundedInteger(value, fallback, min, max) {
@@ -96,10 +101,12 @@ function normalizeContentHotkey(value, fallback) {
 
 function normalizeContentSettings(raw = {}) {
     const normalized = { ...CONTENT_DEFAULTS };
-    ['extensionEnabled', 'buttonSkipEnabled', 'keyboardShortcutsEnabled', 'ignoreBufferingProtection']
+    ['extensionEnabled', 'buttonSkipEnabled', 'keyboardShortcutsEnabled', 'ignoreBufferingProtection', 'extraButtonsEnabled']
         .forEach(key => { if (typeof raw[key] === 'boolean') normalized[key] = raw[key]; });
     normalized.forwardSkipTime = boundedInteger(raw.forwardSkipTime, 10, 1, 99);
     normalized.backwardSkipTime = boundedInteger(raw.backwardSkipTime, 10, 1, 99);
+    normalized.extraForwardSkipTime = boundedInteger(raw.extraForwardSkipTime, 30, 1, 99);
+    normalized.extraBackwardSkipTime = boundedInteger(raw.extraBackwardSkipTime, 30, 1, 99);
     normalized.keyboardForward = boundedInteger(raw.keyboardForward, 5, 1, 99);
     normalized.keyboardBackward = boundedInteger(raw.keyboardBackward, 5, 1, 99);
     normalized.seekInterval = boundedInteger(raw.seekInterval, 150, 50, 2000);
@@ -853,7 +860,16 @@ const PlayerUI = {
         const rwd = document.querySelector(`.${cfg.cls.rwdBtn}`);
         const fwd = document.querySelector(`.${cfg.cls.fwdBtn}`);
         if (!rwd || !fwd) return false;
-        return pos === 'left' ? isLeftButtonPlacement(rwd, fwd) : isRightButtonPlacement(rwd, fwd);
+
+        const extraRwd = document.querySelector(`.${cfg.cls.extraRwdBtn}`);
+        const extraFwd = document.querySelector(`.${cfg.cls.extraFwdBtn}`);
+        const wantExtra = Boolean(state.settings.extraButtonsEnabled);
+        if (wantExtra !== Boolean(extraRwd && extraFwd)) return false;
+
+        const mainOk = pos === 'left' ? isLeftButtonPlacement(rwd, fwd) : isRightButtonPlacement(rwd, fwd);
+        if (!mainOk) return false;
+        if (!wantExtra) return true;
+        return pos === 'left' ? isLeftButtonPlacement(extraRwd, extraFwd) : isRightButtonPlacement(extraRwd, extraFwd)
     },
 
     inject() {
@@ -862,31 +878,45 @@ const PlayerUI = {
     },
 
     _inject() {
-        const { buttonPosition: pos = 'left', forwardSkipTime: fwd = 10, backwardSkipTime: bwd = 10 } = state.settings;
+        const {
+            buttonPosition: pos = 'left',
+            forwardSkipTime: fwd = 10,
+            backwardSkipTime: bwd = 10,
+            extraButtonsEnabled = false,
+            extraForwardSkipTime: extraFwd = 30,
+            extraBackwardSkipTime: extraBwd = 30,
+        } = state.settings;
         if (!canInjectButtons()) { this.remove(); return false; }
         if (this._isPlaced(pos)) { observeVideoSrc(); return true; }
         this.remove();
-        const { fwdBtn, rwdBtn } = this._makeSkipButtons(fwd, bwd);
-        if (!this._placeButtons(pos, rwdBtn, fwdBtn)) { this.remove(); return false; }
+        const buttons = this._makeSkipButtons(fwd, bwd, extraButtonsEnabled, extraFwd, extraBwd);
+        if (!this._placeButtons(pos, buttons)) { this.remove(); return false; }
         observeVideoSrc();
         return true;
     },
 
-    _wrapPair(a, b, css) {
+    _wrapPair(buttons, css) {
         const w = document.createElement('div');
         w.classList.add(cfg.cls.container, 'ytp-autohide-fade-transition');
         w.setAttribute(OWNED_CONTAINER_ATTRIBUTE, '');
         w.style.cssText = css;
-        w.append(a, b);
+        w.append(...buttons);
         return w;
     },
 
-    _makeSkipButtons(fwd, bwd) {
+    _makeSkipButtons(fwd, bwd, extraEnabled, extraFwd, extraBwd) {
         const fwdBtn = this._makeBtn([cfg.cls.fwdBtn], fwd, 'fwd');
         const rwdBtn = this._makeBtn([cfg.cls.rwdBtn], bwd, 'rwd');
         this._wireButton(fwdBtn, fwd, '.f-seek', '.f-icon-text');
         this._wireButton(rwdBtn, -bwd, '.b-seek', '.b-icon-text');
-        return { fwdBtn, rwdBtn };
+        
+        if (!extraEnabled) return { fwdBtn, rwdBtn, extraFwdBtn: null, extraRwdBtn: null };
+
+        const extraFwdBtn = this._makeBtn([cfg.cls.extraFwdBtn], extraFwd, 'fwd');
+        const extraRwdBtn = this._makeBtn([cfg.cls.extraRwdBtn], extraBwd, 'rwd');
+        this._wireButton(extraFwdBtn, extraFwd, '.f-seek', '.f-icon-text');
+        this._wireButton(extraRwdBtn, -extraBwd, '.b-seek', '.b-icon-text');
+        return { fwdBtn, rwdBtn, extraFwdBtn, extraRwdBtn };
     },
 
     _wireButton(btn, delta, iconSel, textSel) {
@@ -908,29 +938,52 @@ const PlayerUI = {
         this._attachHoldSeek(btn, delta, iconSel, textSel);
     },
 
-    _placeButtons(pos, rwdBtn, fwdBtn) {
+    _placeButtons(pos, buttons) {
         return pos === 'right'
-            ? this._placeRightButtons(rwdBtn, fwdBtn)
-            : this._placeLeftButtons(rwdBtn, fwdBtn);
+            ? this._placeRightButtons(buttons)
+            : this._placeLeftButtons(buttons);
     },
 
-    _placeRightButtons(rwdBtn, fwdBtn) {
+    _placeRightButtons({ rwdBtn, fwdBtn, extraRwdBtn, extraFwdBtn }) {
         fwdBtn.style.margin = rwdBtn.style.margin = '0';
         const rightBar = getRightControls();
         if (!rightBar) return false;
+        if (extraFwdBtn) {
+            extraFwdBtn.style.margin = '0';
+            rightBar.prepend(extraFwdBtn);
+        }
         rightBar.prepend(fwdBtn);
         rightBar.prepend(rwdBtn);
+        if (extraRwdBtn) {
+            extraRwdBtn.style.margin = '0';
+            rightBar.prepend(extraRwdBtn);
+        }
         return true;
     },
 
-    _placeLeftButtons(rwdBtn, fwdBtn) {
+    _placeLeftButtons({ rwdBtn, fwdBtn, extraRwdBtn, extraFwdBtn }) {
         const left = getLeftControls();
         if (!left) return false;
+
         fwdBtn.classList.add('ytp-next-button', 'ytp-playlist-ui');
         rwdBtn.classList.add('ytp-prev-button');
-        fwdBtn.style.cssText += 'border-top-left-radius:0;border-bottom-left-radius:0;margin:0;';
-        rwdBtn.style.cssText += 'border-top-right-radius:0;border-bottom-right-radius:0;margin:0;';
-        const container = this._wrapPair(rwdBtn, fwdBtn, 'display:flex;padding:0;margin:auto 7px auto -1px;');
+
+        const ordered = extraRwdBtn
+            ? [extraRwdBtn, rwdBtn, fwdBtn, extraFwdBtn]
+            : [rwdBtn, fwdBtn];
+
+        ordered.forEach((btn, idx) => {
+            btn.style.margin = '0';
+            if (idx === 0) {
+                btn.style.cssText += 'border-top-right-radius:0;border-bottom-right-radius:0;';
+            } else if (idx === ordered.length - 1) {
+                btn.style.cssText += 'border-top-left-radius:0;border-bottom-left-radius:0;';
+            } else {
+                btn.style.cssText += 'border-radius:0;';
+            }
+        });
+
+        const container = this._wrapPair(ordered, 'display:flex;padding:0;margin:auto 7px auto -1px;');
         const time = left.querySelector(cfg.sel.timeDisplay);
         left.insertBefore(container, time ? time.nextSibling : null);
         return true;
@@ -1170,11 +1223,15 @@ const OBSERVED_CONTROL_SELECTORS = [
     ...ALL_CONTROL_FALLBACKS,
     `.${cfg.cls.fwdBtn}`,
     `.${cfg.cls.rwdBtn}`,
+    `.${cfg.cls.extraFwdBtn}`,
+    `.${cfg.cls.extraRwdBtn}`,
 ];
 const EXTENSION_CONTROL_SELECTORS = [
     `.${cfg.cls.container}`,
     `.${cfg.cls.fwdBtn}`,
     `.${cfg.cls.rwdBtn}`,
+    `.${cfg.cls.extraFwdBtn}`,
+    `.${cfg.cls.extraRwdBtn}`,
 ];
 
 function matchesAnySelector(node, selectors) {
@@ -1380,7 +1437,7 @@ function forceInjectButtons(respond) {
 }
 
 function buttonSettingsChanged(old, current) {
-    const watchedKeys = ['buttonSkipEnabled', 'buttonPosition', 'forwardSkipTime', 'backwardSkipTime'];
+    const watchedKeys = ['buttonSkipEnabled', 'buttonPosition', 'forwardSkipTime', 'backwardSkipTime','extraButtonsEnabled', 'extraForwardSkipTime', 'extraBackwardSkipTime',];
     return watchedKeys.some(key => old[key] !== current[key]);
 }
 

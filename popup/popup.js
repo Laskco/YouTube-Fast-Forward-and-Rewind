@@ -45,6 +45,7 @@ const STAT_KEYS = new Set([
 
 const DEMO_SETTINGS = {
     extensionEnabled: true, buttonSkipEnabled: true, keyboardShortcutsEnabled: true,
+    extraButtonsEnabled: false, extraForwardSkipTime: 30, extraBackwardSkipTime: 30,
     forwardSkipTime: 10, backwardSkipTime: 10, keyboardForward: 5, keyboardBackward: 5,
     keyboardForwardKey: 'ArrowRight', keyboardBackwardKey: 'ArrowLeft',
     seekInterval: 150, progressBarUpdateDelay: 150,
@@ -60,10 +61,10 @@ const DEMO_SETTINGS = {
 
 const BOOLEAN_SETTING_KEYS = [
     'extensionEnabled', 'buttonSkipEnabled', 'keyboardShortcutsEnabled',
-    'ignoreBufferingProtection', '_uiAdvancedOpen',
+    'ignoreBufferingProtection', '_uiAdvancedOpen','extraButtonsEnabled',
 ];
 const SKIP_TIME_KEYS = [
-    'forwardSkipTime', 'backwardSkipTime', 'keyboardForward', 'keyboardBackward',
+    'forwardSkipTime', 'backwardSkipTime', 'keyboardForward', 'keyboardBackward', 'extraForwardSkipTime', 'extraBackwardSkipTime',
     ...['btnFwd', 'btnBwd', 'kbdFwd', 'kbdBwd']
         .flatMap(prefix => [1, 2, 3, 4].map(index => `${prefix}Preset${index}Value`)),
 ];
@@ -400,7 +401,10 @@ function collectToggleElements() {
         enableToggle: $('enableToggle'),
         btnToggle:    $('buttonEnableToggle'),
         kbdToggle:    $('keyboardEnableToggle'),
-        bufToggle:    $('ignoreBufferingToggle'),
+        bufToggle: $('ignoreBufferingToggle'),
+        extraBtnToggle:      $('extraButtonsToggle'),
+        extraBtnStatusLabel: $('extraButtonsStatusLabel'),
+        extraBtnControls:    $('extraButtonsControls'),
         statusText:     $('extensionStatusText'),
         btnStatusLabel: $('buttonStatusLabel'),
         kbdStatusLabel: $('keyboardStatusLabel'),
@@ -415,6 +419,8 @@ function collectInputElements() {
     return {
         fwdTime: $('forwardSkipTime'),
         bwdTime: $('backwardSkipTime'),
+        extraFwdTime: $('extraForwardSkipTime'),
+        extraBwdTime: $('extraBackwardSkipTime'),
         kbdFwd:  $('keyboardForward'),
         kbdBwd:  $('keyboardBackward'),
         fwdKey:        $('keyboardForwardKey'),
@@ -496,7 +502,10 @@ function collectElements() {
         s.buttonSkipEnabled         = el.btnToggle.checked;
         s.keyboardShortcutsEnabled  = el.kbdToggle.checked;
         s.ignoreBufferingProtection = el.bufToggle ? !el.bufToggle.checked : false;
+        s.extraButtonsEnabled = el.extraBtnToggle.checked;
 
+        s.extraForwardSkipTime  = enforceInput(el.extraFwdTime);
+        s.extraBackwardSkipTime = enforceInput(el.extraBwdTime);
         s.forwardSkipTime  = enforceInput(el.fwdTime);
         s.backwardSkipTime = enforceInput(el.bwdTime);
         s.keyboardForward  = enforceInput(el.kbdFwd);
@@ -563,8 +572,11 @@ function collectElements() {
         el.enableToggle.checked = s.extensionEnabled;
         el.btnToggle.checked    = s.buttonSkipEnabled;
         el.kbdToggle.checked    = s.keyboardShortcutsEnabled;
+        el.extraBtnToggle.checked = s.extraButtonsEnabled;
         if (el.bufToggle) el.bufToggle.checked = !s.ignoreBufferingProtection;
 
+        el.extraFwdTime.value = clamp(s.extraForwardSkipTime);
+        el.extraBwdTime.value = clamp(s.extraBackwardSkipTime);
         el.fwdTime.value = clamp(s.forwardSkipTime);
         el.bwdTime.value = clamp(s.backwardSkipTime);
         el.kbdFwd.value  = clamp(s.keyboardForward);
@@ -593,6 +605,7 @@ function collectElements() {
 
     function renderStatus() {
         const enabled = el.enableToggle.checked;
+        const extraOn = Boolean(el.extraBtnToggle?.checked);
 
         setCardDisabled(el.btnCard, cardDisabled(enabled, el.btnToggle));
         setCardDisabled(el.kbdCard, cardDisabled(enabled, el.kbdToggle));
@@ -602,6 +615,8 @@ function collectElements() {
         updateToggleLabel(el.btnStatusLabel, el.btnToggle?.checked,  'Button Skip Times');
         updateToggleLabel(el.kbdStatusLabel, el.kbdToggle?.checked,  'Keyboard Shortcuts');
         updateToggleLabel(el.bufStatusLabel, el.bufToggle?.checked, 'Buffering Protection');
+        updateToggleLabel(el.extraBtnStatusLabel, extraOn, 'Extra Buttons');
+        el.extraBtnControls?.classList.toggle('is-hidden', !extraOn);
     }
 
     function cardDisabled(extensionEnabled, toggle) {
@@ -924,7 +939,7 @@ function collectElements() {
     }
 
     function setupToggleListeners() {
-        [el.enableToggle, el.btnToggle, el.kbdToggle, el.bufToggle].forEach(t => {
+        [el.enableToggle, el.btnToggle, el.kbdToggle, el.bufToggle, el.extraBtnToggle].forEach(t => {
             t?.addEventListener('change', handleCoreToggle);
         });
     }

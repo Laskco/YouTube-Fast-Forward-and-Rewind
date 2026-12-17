@@ -372,6 +372,12 @@ body.popup-body::-webkit-scrollbar-thumb {
     margin-top: 6px;
 }
 
+#extraButtonsControls:not(.is-hidden) {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+}
+
 /* ─── Card: Action Timing ────────────────────────────────────────────────── */
 
 #action-timing-card {
