@@ -338,7 +338,15 @@ function queueRecentError(entry) {
 }
 
 function handleLogError(message, _sender, respond) {
-    queueRecentError(message.entry).then(
+    return respondToErrorWrite(queueRecentError(message.entry), respond);
+}
+
+function handleClearRecentErrors(_message, _sender, respond) {
+    return respondToErrorWrite(queueErrorWork(() => chrome.storage.local.remove('recentErrors')), respond);
+}
+
+function respondToErrorWrite(operation, respond) {
+    operation.then(
         () => respond({ ok: true }),
         error => respond({ ok: false, error: serializeError(error) }),
     );
@@ -353,6 +361,7 @@ function handleUnknownAction(message, _sender, respond) {
 const MESSAGE_HANDLERS = {
     getDefaultSettings: handleDefaultSettings,
     getRecentErrors:    handleRecentErrors,
+    clearRecentErrors:  handleClearRecentErrors,
     logError:           handleLogError,
     recordStats:        handleRecordStats,
     resetStats:         handleResetStats,

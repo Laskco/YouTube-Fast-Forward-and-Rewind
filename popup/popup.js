@@ -454,6 +454,7 @@ function collectActionElements() {
         statsKbdSkips:   $('statsKeyboardSkips'),
         resetStats:      $('resetStatsBtn'),
         errorIndicatorBtn: $('errorIndicatorBtn'),
+        clearErrorsBtn: $('clearErrorsBtn'),
         errorCount:        $('errorCount'),
         versionText:       $('versionText'),
         allInputRows: $$('.input-row'),
@@ -1162,6 +1163,20 @@ function collectElements() {
         });
     }
 
+    async function clearErrorLog() {
+        el.clearErrorsBtn.disabled = true;
+        try {
+            const result = await chrome.runtime.sendMessage({ action: 'clearRecentErrors' });
+            if (!result?.ok) throw new Error('Clear failed');
+            // The storage listener also reflects any errors logged after the clear.
+            Toast.show('Error log cleared', 'success');
+        } catch {
+            Toast.show('Could not clear error log', 'error');
+        } finally {
+            el.clearErrorsBtn.disabled = false;
+        }
+    }
+
     async function copyErrorLog() {
         try {
             const res = await fetchRecentErrors();
@@ -1182,6 +1197,7 @@ function collectElements() {
         chrome.storage.onChanged.addListener(handleLocalStorageChange);
         requestRecentErrors();
         el.errorIndicatorBtn?.addEventListener('click', copyErrorLog);
+        el.clearErrorsBtn?.addEventListener('click', clearErrorLog);
     }
 
 async function initPopup() {

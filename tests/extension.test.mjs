@@ -315,6 +315,23 @@ test('legacy generic video events are removed from diagnostics', async () => {
     assert.deepEqual(localArea.data.recentErrors, [meaningful]);
 });
 
+test('clearing errors preserves statistics, preferences and later errors', async () => {
+    const local = { stats_totalSkips: 5309, stats_totalSecondsSkipped: 53057, _uiAdvancedOpen: true };
+    const sync = { forwardSkipTime: 15 };
+    const { context, localArea, syncArea } = await backgroundContext({ local, sync, delay: 2 });
+    const send = (action, message) => new Promise(resolve => {
+        context.onRuntimeMessage({ action, entry: { context: 'player', message } }, {}, resolve);
+    });
+    const results = await Promise.all([
+        send('logError', 'Before clear'), send('clearRecentErrors'), send('logError', 'After clear'),
+    ]);
+    assert.ok(results.every(result => result.ok));
+    assert.deepEqual(json(localArea.data.recentErrors).map(entry => entry.message), ['After clear']);
+    assert.ok((await send('clearRecentErrors')).ok);
+    assert.deepEqual(localArea.data, local);
+    assert.deepEqual(syncArea.data, sync);
+});
+
 test('content settings and seeks are bounded safely', async () => {
     const context = contentContext();
     vm.runInContext(await source('content/content.js'), context);

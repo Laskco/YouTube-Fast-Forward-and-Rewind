@@ -1377,8 +1377,18 @@ body.popup-body::-webkit-scrollbar-thumb {
     cursor: pointer;
 }
 
-.error-indicator.visible {
+.error-indicator.visible,
+.error-indicator.visible + #clearErrorsBtn {
     display: flex;
+}
+
+#clearErrorsBtn {
+    color: var(--text-secondary);
+    min-height: 24px;
+}
+
+#clearErrorsBtn:hover {
+    background: var(--button-hover-bg);
 }
 
 .error-indicator .feather {
